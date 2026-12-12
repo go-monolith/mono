@@ -283,6 +283,7 @@ All framework configuration is done through functional options passed to `NewMon
 | [`WithNATSConfigFile`](#withnatsconfigfile) | NATS server config file | none |
 | [`WithNATSClientTLS`](#withnatsclienttls) | TLS (optionally mutual) on the client listener, certificate from files | disabled |
 | [`WithNATSAutoTLS`](#withnatsautotls) | Let's Encrypt certificates for the client listener | disabled |
+| [`WithNATSExternalServer`](#withnatsexternalserver) | Client-only mode: connect to an external NATS server or cluster, start no server | embedded server |
 | **JetStream** | | |
 | [`WithJetStreamDomain`](#withjetstreamdomain) | JetStream domain | empty |
 | [`WithJetStreamStorageDir`](#withjetstreamstoragedir) | Enables JetStream with file storage | JetStream disabled |
@@ -804,6 +805,49 @@ mono.NewMonoApplication(
 - The framework's own client is switched to an in-process connection.
 
 See the [AutoTLS example](../../../examples/auto-tls/README.md).
+
+#### WithNATSExternalServer
+
+```go
+func WithNATSExternalServer(ext types.ExternalNATSConfig) MonoFrameworkOption
+```
+
+Makes the application a client of an external NATS server or cluster (client-only mode) instead of starting an embedded server. Every module runs on the one client connection, with the same code as on the embedded server.
+
+| Property | Value |
+|----------|-------|
+| Type | `types.ExternalNATSConfig` |
+| Default | (none: the embedded server) |
+| Constraints | At least one `nats://` or `tls://` URL with a host; a creds file or a username and password, not both (and not with user info in a URL); a client certificate with its key; not combined with the options of the embedded server (below) |
+
+**Example:**
+```go
+mono.NewMonoApplication(
+    mono.WithNATSClientName("orders-api"),
+    mono.WithNATSExternalServer(types.ExternalNATSConfig{
+        URLs:       []string{"tls://nats-0.nats:4222", "tls://nats-1.nats:4222"},
+        CredsFile:  "/etc/nats/orders.creds",
+        CAFile:     "/etc/nats/ca.crt",
+        RequireTLS: true,
+    }),
+)
+```
+
+| Field | Meaning |
+|-------|---------|
+| `URLs` | Servers to connect to; the client also learns the other servers of a cluster from the one it connects to |
+| `CredsFile` | `.creds` file (user JWT and NKey seed) for operator-mode authentication, read on every connect |
+| `Username`, `Password` | A user of the server's `authorization` block |
+| `CAFile` | CA the server certificate must chain to (empty: system roots); enables TLS |
+| `CertFile`, `KeyFile` | Client certificate for mutual TLS, reloaded when the files change; enables TLS |
+| `RequireTLS` | Refuse a connection without TLS (`nats.ErrSecureConnWanted`); `nats://` URLs are upgraded |
+
+- **No server, no listener, no local store.** The application starts no NATS server, opens no port and writes no JetStream data to local disk. Streams, consumers and KV buckets live on the external server, so a node keeps no state there.
+- **JetStream** is the external server's (and the account's) decision. `Start` waits for it ([`WithJetStreamReadyTimeout`](#withjetstreamreadytimeout)) and fails a module or plugin that requires it when the account has none. `Health().JetStream` asks the account (a request bounded by the context of `Health`). [`WithJetStreamDefaultReplicas`](#withjetstreamdefaultreplicas) above 1 is allowed: the server checks it against its cluster.
+- **Connecting.** The initial connection is retried while no server is reachable, for at most [`WithStartupReadyTimeout`](#withstartupreadytimeout) (default 10s), so the application can start next to a server that is still starting. An authentication or TLS failure, or a missing file, fails at once. Once connected the client reconnects without limit; override with `nats.MaxReconnects` in [`WithNATSClientOptions`](#withnatsclientoptions).
+- **TLS** is used with `RequireTLS`, a `tls://` URL, `CAFile` or `CertFile`. The framework does not require TLS by itself: set `RequireTLS` in production. The startup log line `NATS client connected to external server` reports the server, its cluster and `tls`.
+- **Not combined with** the options of the embedded server: `WithNATSHost`, `WithNATSPort`, `WithNATSDontListen`, `WithNATSInProcessConn`, `WithNATSConfigFile`, `WithNATSLogging`, `WithNATSMaxPayload`, `WithNATSClustering`, `WithNATSServerName`, `WithNATSClusterAuth`, `WithNATSClusterTLS`, `WithNATSSystemAccount`, `WithNATSClientTLS`, `WithNATSAutoTLS`, `WithJetStreamStorageDir` and `WithJetStreamDomain` make `NewMonoApplication` fail. `WithNATSClientName`, `WithNATSClientOptions` and `WithStartupReadyTimeout` apply.
+- `Stop` drains and closes the connection; the external server keeps running.
 
 ### JetStream Configuration
 

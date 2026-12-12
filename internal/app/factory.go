@@ -81,6 +81,9 @@ const (
 
 // buildNATSOptions converts NATSOptions to internal nats.NATSOption slice.
 func buildNATSOptions(cfg types.NATSOptions) []nats.NATSOption {
+	if cfg.External != nil {
+		return buildExternalNATSOptions(cfg)
+	}
 	var opts []nats.NATSOption
 
 	// Track if a config file is being used - when using a config file,
@@ -190,5 +193,24 @@ func buildNATSOptions(cfg types.NATSOptions) []nats.NATSOption {
 		opts = append(opts, nats.WithLogging(cfg.LogDebug, cfg.LogTrace, cfg.LogSysTrace))
 	}
 
+	return opts
+}
+
+// buildExternalNATSOptions converts the options of a client of an external
+// NATS server (WithNATSExternalServer). Only the client settings apply: the
+// options of the embedded server were rejected by NewMonoApplication, and
+// their defaults (host, port) are not passed, so the manager can refuse any
+// that a direct caller sets.
+func buildExternalNATSOptions(cfg types.NATSOptions) []nats.NATSOption {
+	opts := []nats.NATSOption{nats.WithExternalServer(cfg.External)}
+	if cfg.ClientName != "" {
+		opts = append(opts, nats.WithClientName(cfg.ClientName))
+	}
+	if len(cfg.ClientOptions) > 0 {
+		opts = append(opts, nats.WithClientOptions(cfg.ClientOptions...))
+	}
+	if cfg.StartupReadyTimeout > 0 {
+		opts = append(opts, nats.WithStartupReadyTimeout(cfg.StartupReadyTimeout))
+	}
 	return opts
 }

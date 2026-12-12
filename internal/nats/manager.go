@@ -20,7 +20,8 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 )
 
-// NATSManager manages the embedded NATS server.
+// NATSManager manages the embedded NATS server, or the connection to an
+// external one in client-only mode (WithExternalServer).
 //
 // See docs/spec/monolith-framework/design.md NATS Server Manager Module section.
 type NATSManager interface {
@@ -39,9 +40,11 @@ type NATSManager interface {
 	// ServerInfo returns information about the running server
 	ServerInfo() ServerInfo
 
-	// JetStreamHealth reports the JetStream state of the embedded server; nil
-	// when the server is not running or JetStream is not enabled.
-	JetStreamHealth() *types.JetStreamHealth
+	// JetStreamHealth reports the JetStream state of the embedded server, or
+	// of the account on the external server in client-only mode (a request
+	// bounded by ctx); nil when the server is not running or JetStream is
+	// not enabled.
+	JetStreamHealth(ctx context.Context) *types.JetStreamHealth
 
 	// StopConsumerProtection stops the consumer protection the manager runs
 	// after the server starts (see package jsprotect) and waits for it to
@@ -77,6 +80,10 @@ type natsManager struct {
 	// and protectDone is closed when it has ended; nil without JetStream.
 	protectStop chan struct{}
 	protectDone chan struct{}
+
+	// external is true while the manager is connected to an external
+	// server (client-only mode); server is nil then.
+	external bool
 }
 
 // NewNATSManager creates a new NATS manager with the given options.
@@ -86,6 +93,13 @@ func NewNATSManager(logger types.Logger, opts ...NATSOption) (NATSManager, error
 		if err := opt(config); err != nil {
 			return nil, fmt.Errorf("failed to apply NATS option: %w", err)
 		}
+	}
+
+	if config.External != nil {
+		if err := validateExternalConfig(config); err != nil {
+			return nil, err
+		}
+		return &natsManager{config: config, logger: logger}, nil
 	}
 
 	// Validate configuration constraints
@@ -133,8 +147,11 @@ func (m *natsManager) Start(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	if m.server != nil {
+	if m.server != nil || m.external {
 		return fmt.Errorf("NATS server already started")
+	}
+	if m.config.External != nil {
+		return m.startExternal(ctx)
 	}
 
 	// Set to true only on the successful path at the end of Start. The
@@ -498,6 +515,9 @@ func (m *natsManager) Start(ctx context.Context) error {
 // Stop gracefully stops the NATS server.
 func (m *natsManager) Stop(ctx context.Context) error {
 	m.mu.Lock()
+	if m.external {
+		return m.stopExternal(ctx)
+	}
 	if m.server == nil {
 		m.mu.Unlock()
 		return fmt.Errorf("NATS server not started")
@@ -576,11 +596,12 @@ func (m *natsManager) Stop(ctx context.Context) error {
 // clientOptions returns the nats.go options for the framework's client
 // connection: the framework defaults first (connection name, async error
 // handler that routes slow-consumer and other client errors to the framework
-// logger, connection event handlers, drain timeout), then the options the
-// application supplied through WithClientOptions, so those can override.
+// logger, connection event handlers, drain timeout), then extra (the
+// connection settings of client-only mode), then the options the application
+// supplied through WithClientOptions, so those can override.
 // nats.go runs all these handlers on one asynchronous callback goroutine, so
 // a slow logger delays every later callback.
-func (m *natsManager) clientOptions() []nats.Option {
+func (m *natsManager) clientOptions(extra ...nats.Option) []nats.Option {
 	name := m.config.ClientName
 	if name == "" {
 		name = DefaultClientName
@@ -610,6 +631,7 @@ func (m *natsManager) clientOptions() []nats.Option {
 		}),
 		nats.DrainTimeout(connDrainTimeout),
 	}
+	opts = append(opts, extra...)
 	return append(opts, m.config.ClientOptions...)
 }
 
@@ -709,7 +731,9 @@ func (m *natsManager) JetStream() (jetstream.JetStream, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	if !m.config.JetStreamEnabled {
+	// In client-only mode the external server decides whether JetStream is
+	// available; the client is always there.
+	if !m.config.JetStreamEnabled && m.config.External == nil {
 		return nil, fmt.Errorf("JetStream not enabled")
 	}
 
@@ -724,6 +748,22 @@ func (m *natsManager) JetStream() (jetstream.JetStream, error) {
 func (m *natsManager) ServerInfo() ServerInfo {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
+
+	if m.config.External != nil {
+		// No local server: the server the client is connected to, without
+		// credentials.
+		info := ServerInfo{}
+		if m.conn != nil {
+			info.ClientURL = m.conn.ConnectedUrlRedacted()
+			if u, err := url.Parse(info.ClientURL); err == nil {
+				info.Host = u.Hostname()
+				if port, err := strconv.Atoi(u.Port()); err == nil {
+					info.Port = port
+				}
+			}
+		}
+		return info
+	}
 
 	// With AutoTLS the certificate is valid for a domain name, not for the
 	// bind address, so an external client dialling the bind IP would fail
@@ -753,10 +793,17 @@ func (m *natsManager) ServerInfo() ServerInfo {
 // JetStreamHealth reports the JetStream state of the embedded server, read
 // locally (server.Jsz without accounts), so it is cheap enough for a probe.
 // It returns nil when the server is not running or JetStream is not enabled.
-func (m *natsManager) JetStreamHealth() *types.JetStreamHealth {
+func (m *natsManager) JetStreamHealth(ctx context.Context) *types.JetStreamHealth {
 	m.mu.RLock()
 	ns := m.server
+	external, js := m.external, m.js
 	m.mu.RUnlock()
+	if external {
+		if js == nil {
+			return nil
+		}
+		return externalJetStreamHealth(ctx, js)
+	}
 	if ns == nil || !ns.JetStreamEnabled() {
 		return nil
 	}

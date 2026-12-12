@@ -1006,7 +1006,7 @@ func (m *mockNATSManager) ServerInfo() nats.ServerInfo {
 	return nats.ServerInfo{}
 }
 
-func (m *mockNATSManager) JetStreamHealth() *types.JetStreamHealth {
+func (m *mockNATSManager) JetStreamHealth(context.Context) *types.JetStreamHealth {
 	return m.jetStreamHealth
 }
 

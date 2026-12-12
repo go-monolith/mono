@@ -805,6 +805,59 @@ func WithNATSClientTLS(clientTLS types.ClientTLSConfig) MonoFrameworkOption {
 	}
 }
 
+// WithNATSExternalServer makes the application a client of an external NATS
+// server or cluster instead of starting an embedded one (client-only mode).
+// The framework connects to ext.URLs with the credentials (a .creds file, or
+// a username and password) and TLS settings of ext, and runs every module on
+// that connection: services, events, stream consumers, cron services and the
+// JetStream plugins work as with the embedded server, with the same module
+// code. The application starts no NATS server, opens no listener and writes
+// no JetStream data to local disk; streams, consumers and KV buckets live on
+// the external server.
+//
+// Whether JetStream is available is the external server's decision: Start
+// waits for it (WithJetStreamReadyTimeout) and fails a module that requires
+// it when the account has none. The initial connection is retried while no
+// server is reachable, for at most WithStartupReadyTimeout (default 10s); an
+// authentication or TLS failure fails at once. Once connected the client
+// reconnects without limit (override with nats.MaxReconnects in
+// WithNATSClientOptions).
+//
+// With RequireTLS (or a tls:// URL, CAFile or CertFile) every connection uses
+// TLS, and a server that does not offer it is refused. The framework does not
+// require TLS by itself: production deployments should set RequireTLS.
+//
+// The options that configure the embedded server cannot be combined with it
+// (NewMonoApplication fails): WithNATSHost, WithNATSPort, WithNATSDontListen,
+// WithNATSInProcessConn, WithNATSConfigFile, WithNATSLogging,
+// WithNATSMaxPayload (the server decides), WithNATSClustering,
+// WithNATSServerName, WithNATSClusterAuth, WithNATSClusterTLS,
+// WithNATSSystemAccount, WithNATSClientTLS, WithNATSAutoTLS,
+// WithJetStreamStorageDir and WithJetStreamDomain. WithNATSClientName,
+// WithNATSClientOptions, WithStartupReadyTimeout and the JetStream timing and
+// replica options apply. The configuration is validated (see
+// types.ExternalNATSConfig.Validate) and copied.
+//
+// Example:
+//
+//	mono.NewMonoApplication(
+//	    mono.WithNATSExternalServer(types.ExternalNATSConfig{
+//	        URLs:       []string{"tls://nats.internal:4222"},
+//	        CredsFile:  "/etc/nats/app.creds",
+//	        CAFile:     "/etc/nats/ca.crt",
+//	        RequireTLS: true,
+//	    }),
+//	)
+func WithNATSExternalServer(ext types.ExternalNATSConfig) MonoFrameworkOption {
+	return func(cfg *types.MonoFrameworkConfig) error {
+		if err := ext.Validate(); err != nil {
+			return errors.WrapInvalidConfiguration(0, "WithNATSExternalServer", "<redacted>", err.Error())
+		}
+		cfg.NATSOptions.External = ext.Clone()
+		return nil
+	}
+}
+
 // WithNATSSystemAccount adds a user of the NATS system account ($SYS) to the
 // embedded server, for operator tooling: `nats server report jetstream`,
 // `nats server raft peer-remove` (removing a server from the JetStream meta

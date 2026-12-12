@@ -48,6 +48,9 @@ func NewMonoApplication(opts ...MonoFrameworkOption) (MonoApplication, error) {
 			fmt.Sprintf("drain timeout must not exceed the shutdown timeout (%s)", cfg.ShutdownTimeout))
 	}
 
+	if err := validateExternalServerOptions(cfg.NATSOptions); err != nil {
+		return nil, err
+	}
 	if err := validateClusterOptions(cfg.NATSOptions); err != nil {
 		return nil, err
 	}
@@ -61,7 +64,9 @@ func NewMonoApplication(opts ...MonoFrameworkOption) (MonoApplication, error) {
 				"client TLS cannot be combined with WithNATSDontListen: there is no client listener to protect")
 		}
 	}
-	if cfg.JetStreamDefaultReplicas > 1 && cfg.NATSOptions.ClusterName == "" && cfg.NATSOptions.ConfigFile == "" {
+	// An external server may be a cluster: the server checks the replicas.
+	if cfg.JetStreamDefaultReplicas > 1 && cfg.NATSOptions.ClusterName == "" && cfg.NATSOptions.ConfigFile == "" &&
+		cfg.NATSOptions.External == nil {
 		return nil, errors.WrapInvalidConfiguration(0, "WithJetStreamDefaultReplicas", cfg.JetStreamDefaultReplicas,
 			"more than one replica requires clustering (WithNATSClustering or a cluster{} block in a NATS config file)")
 	}
@@ -85,6 +90,44 @@ func NewMonoApplication(opts ...MonoFrameworkOption) (MonoApplication, error) {
 	}
 
 	return frameworkAppInstance, nil
+}
+
+// validateExternalServerOptions rejects the options of the embedded server
+// when the application is a client of an external one
+// (WithNATSExternalServer): they would be ignored silently otherwise.
+func validateExternalServerOptions(o types.NATSOptions) error {
+	if o.External == nil {
+		return nil
+	}
+	conflicts := []struct {
+		set    bool
+		option string
+	}{
+		{o.HostSet, "WithNATSHost"},
+		{o.PortSet, "WithNATSPort"},
+		{o.DontListen, "WithNATSDontListen"},
+		{o.UseInProcessConn, "WithNATSInProcessConn"},
+		{o.ConfigFile != "", "WithNATSConfigFile"},
+		{o.LogDebug || o.LogTrace || o.LogSysTrace, "WithNATSLogging"},
+		{o.MaxPayloadSet, "WithNATSMaxPayload"},
+		{o.ClusterName != "", "WithNATSClustering"},
+		{o.ServerName != "", "WithNATSServerName"},
+		{o.ClusterUsername != "" || o.ClusterPassword != "", "WithNATSClusterAuth"},
+		{o.ClusterTLSCertFile != "" || o.ClusterTLSKeyFile != "" || o.ClusterTLSCAFile != "", "WithNATSClusterTLS"},
+		{o.SystemAccountUsername != "" || o.SystemAccountPassword != "", "WithNATSSystemAccount"},
+		{o.ClientTLS != nil, "WithNATSClientTLS"},
+		{o.AutoTLS != nil, "WithNATSAutoTLS"},
+		{o.JetStreamEnabled || o.JetStreamDir != "", "WithJetStreamStorageDir"},
+		{o.JetStreamDomain != "", "WithJetStreamDomain"},
+	}
+	for _, c := range conflicts {
+		if c.set {
+			return errors.WrapInvalidConfiguration(0, "WithNATSExternalServer", c.option,
+				c.option+" configures the embedded NATS server and cannot be combined with WithNATSExternalServer: "+
+					"the application starts no server")
+		}
+	}
+	return nil
 }
 
 // validateClusterOptions checks the clustering options against each other.

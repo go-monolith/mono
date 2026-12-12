@@ -13,7 +13,7 @@ Mono Framework enables building applications as a collection of loosely-coupled 
 
 - **Distributed Modular Monolith** - Start simple, scale horizontally without code changes
 - **NATS.io Powered** - Built on NATS distributed messaging for high scalability and resilience
-- **Embedded or External NATS** - Run embedded for development, connect to NATS clusters in production
+- **Embedded or External NATS** - Run an embedded server, or connect to an external NATS server or cluster (`WithNATSExternalServer`: URL, credentials, TLS) with the same module code
 - **Event-Driven Communication** - Publish/subscribe patterns for inter-module messaging
 - **Four Service Patterns** - Channel, Request-Reply, Queue Group, and Stream Consumer
 - **JetStream Persistence** - Durable messaging with at-least-once delivery guarantees

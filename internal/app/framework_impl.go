@@ -605,7 +605,7 @@ func (fw *frameworkApplication) Health(ctx context.Context) types.FrameworkHealt
 		return health
 	}
 	health.NATSHealthy = true
-	health.JetStream = fw.natsManager.JetStreamHealth()
+	health.JetStream = fw.natsManager.JetStreamHealth(ctx)
 
 	// Check module health
 	allModulesHealthy := true

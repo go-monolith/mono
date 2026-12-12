@@ -1,6 +1,7 @@
 package nats
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -86,7 +87,7 @@ func TestConfigFileReloadIsRefused(t *testing.T) {
 	if _, err := conn.Request("$JS.API.INFO", nil, 2*time.Second); err != nil {
 		t.Errorf("JetStream after the reload request: %v", err)
 	}
-	if h := m.JetStreamHealth(); h == nil || !h.Available {
+	if h := m.JetStreamHealth(context.Background()); h == nil || !h.Available {
 		t.Errorf("JetStream health after the reload request = %+v, want available", h)
 	}
 	if err := plaintextClient(); err == nil {

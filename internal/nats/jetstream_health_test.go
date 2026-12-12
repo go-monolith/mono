@@ -1,6 +1,7 @@
 package nats
 
 import (
+	"context"
 	"testing"
 
 	"github.com/nats-io/nats-server/v2/server"
@@ -36,7 +37,7 @@ func TestJetStreamHealthFromJsz(t *testing.T) {
 
 func TestNATSManager_JetStreamHealth(t *testing.T) {
 	m := &natsManager{}
-	if h := m.JetStreamHealth(); h != nil {
+	if h := m.JetStreamHealth(context.Background()); h != nil {
 		t.Errorf("not running: %+v, want nil", h)
 	}
 
@@ -44,7 +45,7 @@ func TestNATSManager_JetStreamHealth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h := without.JetStreamHealth(); h != nil {
+	if h := without.JetStreamHealth(context.Background()); h != nil {
 		t.Errorf("without JetStream: %+v, want nil", h)
 	}
 
@@ -52,7 +53,7 @@ func TestNATSManager_JetStreamHealth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := with.JetStreamHealth()
+	h := with.JetStreamHealth(context.Background())
 	if h == nil || !h.Available || h.Clustered {
 		t.Errorf("single JetStream server: %+v", h)
 	}
