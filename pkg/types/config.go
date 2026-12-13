@@ -201,6 +201,11 @@ type NATSOptions struct {
 	// connection, applied after the framework defaults so they can override
 	// them. See WithNATSClientOptions.
 	ClientOptions []nats.Option
+
+	// External makes the application a client of an external NATS server
+	// or cluster: no embedded server is started (WithNATSExternalServer).
+	// Nil means the embedded server.
+	External *ExternalNATSConfig
 }
 
 // ClientTLSConfig configures TLS on the embedded NATS server's client

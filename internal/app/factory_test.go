@@ -6,7 +6,9 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
+	internallogger "github.com/go-monolith/mono/internal/logger"
 	"github.com/go-monolith/mono/internal/nats"
 	"github.com/go-monolith/mono/pkg/types"
 )
@@ -718,5 +720,25 @@ func TestBuildNATSOptions_ConfigFileKeepsExplicitDefaults(t *testing.T) {
 				t.Errorf("max payload passed on = %v, want %v", got.MaxPayloadSet, tt.wantMaxPayload)
 			}
 		})
+	}
+}
+
+// TestBuildNATSOptions_External passes only the client settings: the
+// defaults of the embedded server (host, port) would make the manager
+// refuse the configuration.
+func TestBuildNATSOptions_External(t *testing.T) {
+	cfg := types.NATSOptions{
+		Host:                defaultNATSHost,
+		Port:                defaultNATSPort,
+		StartupReadyTimeout: 5 * time.Second,
+		ClientName:          "app",
+		External:            &types.ExternalNATSConfig{URLs: []string{"tls://nats:4222"}},
+	}
+	opts := buildNATSOptions(cfg)
+	if len(opts) != 3 {
+		t.Fatalf("Expected 3 options (external, client name, startup timeout), got %d", len(opts))
+	}
+	if _, err := nats.NewNATSManager(internallogger.NewDefaultLogger(), opts...); err != nil {
+		t.Fatalf("manager refused the external options: %v", err)
 	}
 }

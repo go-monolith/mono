@@ -92,6 +92,11 @@ type NATSConfig struct {
 	// connection, applied after the framework defaults so they can override
 	// them (reconnect wait, ping interval, a custom error handler, ...).
 	ClientOptions []natsgo.Option
+
+	// External makes the manager a client of an external NATS server or
+	// cluster: Start connects to it and starts no server. Nil means the
+	// embedded server. See external.go.
+	External *types.ExternalNATSConfig
 }
 
 // DefaultClientName is the connection name used when none is configured.
@@ -406,6 +411,20 @@ func WithAutoTLS(autoTLS *types.AutoTLSConfig) NATSOption {
 			return fmt.Errorf("invalid AutoTLS configuration: %w", err)
 		}
 		cfg.AutoTLS = autoTLS.Clone()
+		return nil
+	}
+}
+
+// WithExternalServer makes the manager a client of the external NATS server
+// or cluster of ext instead of starting an embedded server. The
+// configuration is validated and copied. Options of the embedded server
+// cannot be combined with it (NewNATSManager fails).
+func WithExternalServer(ext *types.ExternalNATSConfig) NATSOption {
+	return func(cfg *NATSConfig) error {
+		if err := ext.Validate(); err != nil {
+			return err
+		}
+		cfg.External = ext.Clone()
 		return nil
 	}
 }
