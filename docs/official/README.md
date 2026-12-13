@@ -34,6 +34,7 @@ Powered by NATS.io's distributed architecture, your application can seamlessly e
 - **JetStream Persistence** - Durable messaging with at-least-once delivery guarantees
 - **Lifecycle Management** - Automatic dependency resolution and ordered startup/shutdown
 - **Built-in Middleware** - Access logging, audit trails, and request ID injection
+- **Contrib Middleware** - JWT authentication and OpenTelemetry instrumentation from [go-monolith/contrib](contrib/README.md)
 - **Plugin System** - Extensible architecture for custom functionality
 
 ## Quick Start
@@ -94,6 +95,7 @@ func main() {
 | Learn how modules work and their lifecycle | [Modules](core-concepts/modules.md)                      |
 | Learn the Service and Event communication patterns | [Inter-Module Communication](core-concepts/inter-module-communication.md) |
 | Understand the framework architecture | [Architecture](core-concepts/architecture.md)                 |
+| Add authentication or observability  | [🎁 Contrib Middleware](contrib/README.md)                    |
 | Look up API details                  | [📚 API Reference](api/README.md), or the [godoc](https://pkg.go.dev/github.com/go-monolith/mono) |
 | Read the source or report an issue   | [GitHub Repository](https://github.com/go-monolith/mono)       |
 

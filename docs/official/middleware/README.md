@@ -20,6 +20,19 @@ A middleware module implements `mono.MiddlewareModule`: the `Module` methods (`N
 | Audit | `github.com/go-monolith/mono/middleware/audit` | Records module start/stop and service and event consumer registrations, optionally hash-chained; does not record service calls | [Audit](audit.md) |
 | Request ID | `github.com/go-monolith/mono/middleware/requestid` | Extracts or generates a request ID, puts it in the handler context, and propagates it to outgoing request-reply calls, queue group sends and stream consumer publishes (not to events or channel services) | [Request ID](requestid.md) |
 
+## Contrib Middleware
+
+More middleware lives in the [go-monolith/contrib](https://github.com/go-monolith/contrib) repository, released separately because it brings third-party dependencies. It registers the same way as the built-in middleware.
+
+| Middleware | Package | What it does | Page |
+|------------|---------|--------------|------|
+| JWT | `github.com/go-monolith/contrib/v1/jwt` | Validates a `Bearer` token on incoming messages and puts the claims in the handler context | [JWT](../contrib/jwt.md) |
+| OpenTelemetry | `github.com/go-monolith/contrib/v1/otel` | Metrics, a span per handler call, W3C trace context propagation and an OpenTelemetry-bridged logger | [OpenTelemetry](../contrib/otel.md) |
+
+See [Contrib Middleware](../contrib/README.md) for installation and a recommended registration order with the built-in middleware.
+
+## Registering the Built-in Middleware
+
 Registering all three:
 
 ```go
@@ -218,4 +231,5 @@ For high-performance applications, be selective about which middleware you enabl
 - [Access Log Middleware](accesslog.md)
 - [Audit Middleware](audit.md)
 - [Request ID Middleware](requestid.md)
+- [Contrib Middleware](../contrib/README.md)
 - [Core Concepts - Modules](../core-concepts/modules.md)

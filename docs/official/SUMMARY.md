@@ -35,6 +35,12 @@
 * [🔍 Audit](middleware/audit.md)
 * [🆔 Request ID](middleware/requestid.md)
 
+## Contrib
+
+* [🎁 Contrib Middleware](contrib/README.md)
+* [🔐 JWT](contrib/jwt.md)
+* [🔭 OpenTelemetry](contrib/otel.md)
+
 ## Plugins
 
 * [🧰 Plugins](plugins/README.md)
