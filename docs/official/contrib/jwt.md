@@ -86,7 +86,7 @@ func main() {
 }
 ```
 
-Every request-reply, queue group and event consumer handler registered after this point is now protected. A sender must put the token in a header:
+Once the application starts, every request-reply, queue group and event consumer handler that a module registers is protected. Where you call `app.Use` doesn't matter, because handlers are wrapped at `Start`. Services that a [plugin](../plugins/README.md) registers are **not** protected, because plugins bypass all middleware. A sender must put the token in a header:
 
 ```
 Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
@@ -345,6 +345,12 @@ The middleware has no ordering requirement of its own. To have rejected calls re
 **Cause**: Batch handlers are not wrapped.
 
 **Solution**: Validate each message with `Validator()` (see [Batch Handlers](#batch-handlers-validate-each-message)).
+
+### A plugin's service accepts calls without a token
+
+**Cause**: Plugins start before the middleware chain is built and get a service container without it, so `jwt` never sees their services.
+
+**Solution**: Expose the service from a regular module instead, or check the token inside the handler with `Validator()` (see [Batch Handlers](#batch-handlers-validate-each-message) for the calls).
 
 ### `WithClockSkew(0)` still accepts a token that expired 30 seconds ago
 

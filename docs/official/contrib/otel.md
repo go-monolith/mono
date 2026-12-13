@@ -260,8 +260,9 @@ app, err := mono.NewMonoApplication(
 | Event consumer | count | yes |
 | Event stream consumer | count (batch size) | one per batch |
 | Channel and cron services | no | no |
+| Services registered by a plugin | no | no |
 
-Only handlers registered while the middleware is started are wrapped. The framework starts middleware before modules, so every module's handlers are covered.
+Only handlers registered while the middleware is started are wrapped. The framework starts plugins first, then middleware, then modules, so every module's handlers are covered. Plugins bypass all middleware, so their services are not instrumented.
 
 ## Ordering with Other Middleware
 

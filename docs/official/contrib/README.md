@@ -35,7 +35,12 @@ Each contrib middleware:
 | Event consumer | Validated | Metrics + span |
 | Event stream consumer (batch) | **Not wrapped**: validate each message yourself | Metrics + one span per batch |
 | Channel and cron services | Not wrapped | Not wrapped |
+| Services registered by a plugin (`RegisterPlugin`) | **Not wrapped**: plugins bypass all middleware | Not wrapped |
 | Outgoing service calls (`OnOutgoingMessage`) | Not changed: the token is **not** forwarded | `traceparent` injected when tracing is on |
+
+{% hint style="warning" %}
+Plugins start before the middleware chain is built and get a service container without it, so no middleware, contrib or built-in, sees a plugin's services. If you use `jwt` as your authentication boundary, don't expose a sensitive service from a plugin. See [Plugins](../plugins/README.md).
+{% endhint %}
 
 ## Installation
 
