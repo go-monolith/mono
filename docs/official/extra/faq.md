@@ -32,7 +32,7 @@ Nothing injects a logger into a plain module: pass the framework's (`app.Logger(
 
 A provider registers its services in `RegisterServices(container)`. A consumer receives the provider's container in `SetDependencyServiceContainer` and calls it, preferably through typed helpers (`helper.RegisterTypedRequestReplyService`, `helper.CallRequestReplyService`, `helper.SendQueueGroupService`) or a typed service contract.
 
-**Learn more:** [Inter-Module Communication](../core-concepts/inter-module-communication.md), [Services](../core-concepts/services.md) and [Event Consumers](../core-concepts/consumers.md)
+**Learn more:** [Inter-Module Communication](../core-concepts/inter-module-communication.md), [Services](../core-concepts/services/README.md) and [Event Consumers](../core-concepts/consumers/README.md)
 
 ---
 
@@ -52,7 +52,7 @@ A provider registers its services in `RegisterServices(container)`. A consumer r
 
 A Channel service is a pair of `chan *mono.Msg` registered with `RegisterChannelService` and obtained by the consumer with `GetChannelService(serviceName, consumerModule)`. A Request-Reply service is registered with `RegisterRequestReplyService` (or the typed helper) and called through `GetRequestReplyService` or `helper.CallRequestReplyService`.
 
-**Learn more:** [Pattern 1: Channel Services](../core-concepts/inter-module-communication.md#pattern-1-channel-services) and [Pattern 2: Request-Reply Services](../core-concepts/inter-module-communication.md#pattern-2-request-reply-services)
+**Learn more:** [Channel Services](../core-concepts/services/channel.md) and [Request-Reply Services](../core-concepts/services/request-reply.md)
 
 ---
 
@@ -124,7 +124,7 @@ Enable JetStream (by setting a storage directory with `mono.WithJetStreamStorage
 3. **Service name mismatch:** a service `get-order` registered by module `order` has the subject `services.order.get-order`; the caller must use the same service name on the `order` dependency container (`GetRequestReplyService("get-order")`).
 4. **Application not started:** call `app.Start(ctx)` before using services.
 
-**Learn more:** [Services](../core-concepts/services.md)
+**Learn more:** [Services](../core-concepts/services/README.md)
 
 ---
 
@@ -136,7 +136,7 @@ Enable JetStream (by setting a storage directory with `mono.WithJetStreamStorage
 2. **Event handler not registered:** register it in `RegisterEventConsumers`, for example with `helper.RegisterTypedEventConsumer(registry, OrderCreatedV1, m.handleOrderCreated, m)`.
 3. **Event subject doesn't match:** publisher and consumer must use the same event definition (`helper.EventDefinition`, normally from the emitter's contract package).
 
-**Learn more:** [Event Consumers](../core-concepts/consumers.md)
+**Learn more:** [Event Consumers](../core-concepts/consumers/README.md)
 
 ---
 

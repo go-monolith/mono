@@ -361,7 +361,7 @@ func TestImportRules(t *testing.T) {
 All options are in the [Module Boundaries Guide](module-boundaries.md#checking-imports).
 
 {% hint style="warning" %}
-**Limits:** `monotest` does not emulate JetStream (stream consumers, event stream consumers, cron services), the middleware chain, or worker pools. Use an integration test with embedded NATS for those.
+**Limits:** `monotest` does not emulate JetStream (stream consumers, event stream consumers, cron services, and what builds on them: delayed messages, atomic batches, dead letters, one active instance), the middleware chain, or worker pools. Use an integration test with embedded NATS for those.
 {% endhint %}
 
 ## Integration Testing with Embedded NATS

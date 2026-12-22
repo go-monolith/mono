@@ -1,195 +1,126 @@
 # 🧠 Core Concepts
 
-Understanding these core concepts will help you effectively design and implement applications using the Monolith Framework.
+This section explains the ideas the framework is built on. Read it once and the API reference will make sense.
 
-## The Key Concepts
+## The Idea in One Minute
 
-The concepts below follow the order of this section in the navigation.
+A Mono application is **one Go program made of modules**. Modules do not call each other's code. They send messages through a NATS server that runs inside the same process:
+
+```
+┌────────────────────────── your application (one binary) ──────────────────────────┐
+│                                                                                   │
+│   ┌───────────┐        ┌───────────┐        ┌───────────┐        ┌───────────┐    │
+│   │   order   │        │  payment  │        │   email   │        │   audit   │    │
+│   │  module   │        │  module   │        │  module   │        │  module   │    │
+│   └─────┬─────┘        └─────┬─────┘        └─────┬─────┘        └─────┬─────┘    │
+│         │   services: "do this for me"            │                    │          │
+│         │   events:   "this happened"             │                    │          │
+│   ══════╧════════════════════╧════════════════════╧════════════════════╧══════    │
+│                         embedded NATS server (messaging)                          │
+│                         JetStream (optional: stores messages on disk)             │
+└───────────────────────────────────────────────────────────────────────────────────┘
+```
+
+Because modules only exchange messages, the same code runs as a single process on a laptop and as several instances that share the work in production.
+
+## The Concepts
 
 ### 1. [Modules](modules.md)
 
-The foundation of your application architecture.
+A module is a unit of your application with a name, a `Start` and a `Stop`. It may also offer services, call other modules, and emit or consume events.
 
-- **What**: Independent components that implement the Module interface
-- **Why**: Encapsulation, independent testability, clear boundaries
-- **Learn**: Module lifecycle, dependencies, and lifecycle hooks
+- **Read it to learn:** the module interface, the lifecycle, and the optional interfaces a module can implement.
 
-### 2. [Services](services.md)
+### 2. [Services](services/README.md)
 
-The public APIs of your modules.
+A service is something one module does for another. The caller names the provider and depends on it, so the framework starts the provider first. There are five kinds, each with its own page:
 
-- **What**: Named endpoints that modules register for other modules to call
-- **Why**: Explicit dependencies, managed startup order, type-safe communication
-- **Learn**: ServiceContainer, service registration, dependency injection
+| Kind | Use it when | Page |
+|------|-------------|------|
+| Request-Reply | The caller needs the answer | [Request-Reply Services](services/request-reply.md) |
+| Queue Group | Work is handed off and may be lost in a crash | [Queue Group Services](services/queue-group.md) |
+| Stream Consumer | Work must not be lost | [Stream Consumer Services](services/stream-consumer.md) |
+| Cron | Work runs on a schedule | [Cron Services](services/cron.md) |
+| Channel | Two modules of one process exchange a high volume | [Channel Services](services/channel.md) |
 
-### 3. [Event Consumers](consumers.md)
+### 3. [Event Consumers](consumers/README.md)
 
-How modules react to events from other modules.
+An event announces that something happened. The emitter does not know who listens, and consumers do not depend on the emitter. There are two ways to consume one:
 
-- **What**: EventConsumer (NATS Core) and EventStreamConsumer (JetStream)
-- **Why**: Loose coupling: consumers do not depend on emitters
-- **Learn**: EventRegistry, event discovery, acknowledgment
+| Consumer | Use it when | Page |
+|----------|-------------|------|
+| Event Consumer | An occasional lost event is acceptable | [Event Consumers (NATS Core)](consumers/event-consumer.md) |
+| Event Stream Consumer | Every event must be handled | [Event Stream Consumers (JetStream)](consumers/event-stream-consumer.md) |
 
 ### 4. [Inter-Module Communication](inter-module-communication.md)
 
-How modules interact with each other.
-
-- **What**: Service patterns and Event patterns for different use cases
-- **Why**: Loose coupling, performance, durability based on your needs
-- **Learn**: Service Communication (5 patterns, including Cron) and Event Communication (2 patterns)
+One page that compares all seven patterns and helps you choose.
 
 ### 5. [Architecture](architecture.md)
 
-How the framework components fit together, around the embedded NATS server at its heart.
+How the pieces fit together: the embedded NATS server, JetStream, the startup and shutdown sequence, and subject naming.
 
-- **What**: Embedded NATS (a message broker running in your process), modular monolith design, layered architecture
-- **Why**: Inter-module communication without external dependencies; scalability, observability, operational simplicity
-- **Learn**: Framework components and their responsibilities, JetStream for persistence, subject naming conventions
+## Suggested Reading Order
 
-## Quick Reference
-
-| Concept | Purpose | Complexity | When to Use |
-|---------|---------|-----------|------------|
-| **Modules** | Organize code into independent units | Basic | Always |
-| **Channel Services** | In-process communication | Low | High throughput, same process |
-| **Request-Reply Services** | Synchronous service calls | Medium | When you need immediate response |
-| **Queue Groups** | Load-balanced async processing | Medium | Distributed work, fire-and-forget |
-| **Stream Consumers** | Durable message processing | High | When message loss is unacceptable |
-| **Cron Services** | Server-scheduled periodic work | Medium | Recurring jobs, single fire per occurrence |
-| **Events** | Loose coupling via pub/sub | Medium | Broadcasting to many consumers |
-
-## Learning Path
-
-Start here:
-
-1. **[Modules](modules.md)** (10 min)
-   - Understand how to structure your application
-   - Learn the lifecycle of a module
-   - Discover optional module interfaces
-
-2. **[Services](services.md)** (10 min)
-   - Understand how modules expose public APIs
-   - Learn how services establish dependencies
-   - See how the framework manages startup order
-
-3. **[Event Consumers](consumers.md)**
-   - Consume events without depending on the emitter
-   - Choose between EventConsumer and EventStreamConsumer
-
-4. **[Inter-Module Communication](inter-module-communication.md)** (15 min)
-   - Choose the right pattern for your use case
-   - Understand Service vs Event communication
-   - See examples of each pattern
-
-5. **[Architecture](architecture.md)** (10 min)
-   - Understand how the framework is organized
-   - Learn about the layered architecture
-   - Understand subject naming conventions
+1. **[Modules](modules.md)**: how an application is structured.
+2. **[Services](services/README.md)**: how modules call each other, then the page of the kind you need.
+3. **[Event Consumers](consumers/README.md)**: how modules react to each other without depending on each other.
+4. **[Inter-Module Communication](inter-module-communication.md)**: come back here whenever you have to choose a pattern.
+5. **[Architecture](architecture.md)**: when you want to know what happens underneath.
 
 ## Key Principles
 
-### 1. **Modules Are Units of Organization**
+### Modules are the unit of organization
 
-Think of modules like packages or components in other frameworks. Each module:
-- Has clear responsibilities
-- Can be tested independently
-- Communicates through well-defined interfaces
-- Has its own startup and shutdown sequence
+Each module has one responsibility, can be tested on its own, and has its own start and stop.
 
-### 2. **Loose Coupling is Central**
+### Modules communicate only through messages
 
-Modules don't call each other directly. They communicate through:
-- **NATS messaging** for services and events
-- **Dependency injection** for configuration
-- **Plugins** for cross-cutting concerns
+A module reaches another through a **service** or an **event**, never by calling its Go code or sharing its state. This is what keeps modules independent and lets the application run on several instances.
 
-This enables:
-- Independent module development
-- Easy testing with mocks
+### The framework owns the lifecycle
 
-### 3. **The Framework Handles Lifecycle**
+You register modules; the framework works out the start order from their dependencies, starts them, routes messages, and stops everything in the reverse order.
 
-You define modules, the framework handles:
-- Startup order (respecting dependencies)
-- Graceful shutdown (reverse order)
-- Dependency injection
-- Health checks
-- Structured logging
+### Start with the simplest pattern
 
-### 4. **Choose the Right Pattern**
-
-Don't use complex patterns if simple ones work:
-
-```
-Do you need immediate response?
-  ├─ YES → Use Request-Reply
-  └─ NO → Use Queue Group or Events
-
-Do you need message persistence?
-  ├─ YES → Use Stream Consumers
-  └─ NO → Use Queue Group or Events
-
-Many consumers?
-  ├─ YES → Use Events
-  └─ NO → Use Request-Reply or Queue Group
-```
+Request-Reply covers most calls between modules. Add durability (Stream Consumer, Event Stream Consumer) where a lost message would be a real problem, not everywhere.
 
 ## Common Questions
 
-**Q: When should I create a new module?**
+**When should I create a new module?**
 
-A: Create a new module when you have a distinct responsibility that could be:
-- Developed independently
-- Tested in isolation
-- Stopped/started separately
-- Reused in other applications
+When a part of the application has a distinct responsibility that could be developed and tested on its own: orders, payments, notifications.
 
-**Q: Can modules call each other directly?**
+**Can modules call each other directly?**
 
-A: Yes, but avoid it for loose coupling. Use NATS patterns instead:
-- Request-Reply for synchronous calls
-- Queue Groups for async work
-- Events for broadcasting
+They can, since it is all Go, but then the framework cannot see or check the call, and the modules can no longer run on different instances. Use a service or an event. The framework records boundary crossings (`app.ModuleBoundaries()`), `WithStrictModuleBoundaries()` rejects them, and `monotest.CheckImports` checks the import rule. See the [Module Boundaries Guide](../guides/module-boundaries.md).
 
-The framework records boundary crossings (`app.ModuleBoundaries()`), and `WithStrictModuleBoundaries()` rejects them; `monotest.CheckImports` enforces the contract-package import rule.
+**How do I declare that a module needs another?**
 
-**Q: How do I handle dependencies between modules?**
-
-A: Use the DependentModule interface to declare them:
 ```go
-func (m *Module) Dependencies() []string {
+func (m *OrderModule) Dependencies() []string {
     return []string{"payment"}
 }
 ```
 
-The framework ensures correct startup order.
+The framework then starts `payment` before `order`. See [Declaring the Dependency](services/README.md#declaring-the-dependency).
 
-**Q: What's the difference between services and events?**
+**What is the difference between a service and an event?**
 
-A:
-- **Services** are for request-response (caller awaits response)
-- **Events** are for notifications (fire-and-forget)
+A service is a request to one known module ("charge this card"). An event is a statement of fact to whoever is interested ("an order was created"). See [Services or Events?](inter-module-communication.md#services-or-events).
 
-**Q: Can I use external message brokers?**
+**Do I need to run a NATS server?**
 
-A: No. The embedded NATS server is always started, and all service and event communication goes through it. You can connect external NATS clients, cluster several instances (`WithNATSClustering`), or supply a NATS config file (`WithNATSConfigFile`).
+No. By default the application starts its own NATS server inside the process. Several instances can form a cluster (`WithNATSClustering`), and an application can instead connect to a NATS server you operate (`WithNATSExternalServer`). See the [Framework API](../api/framework.md#withnatsexternalserver) and the [Clustering Guide](../guides/clustering.md).
+
+**Do I need JetStream?**
+
+Only for the patterns that store messages: stream consumer services, cron services and event stream consumers. Enable it with `WithJetStreamStorageDir`.
 
 ## Next Steps
 
-Ready to dive deeper?
-
-1. **[Modules Deep Dive](modules.md)** - Understand module lifecycle and optional interfaces
-2. **[Services](services.md)** - Learn how modules expose public APIs and establish dependencies
-3. **[Inter-Module Communication](inter-module-communication.md)** - Choose the right pattern for your use case
-4. **[Framework Architecture](architecture.md)** - See how the pieces fit together
-5. **[Examples](../../../examples/basic/README.md)** - Learn from working code
-
-## Resources
-
-- **API Reference**: https://pkg.go.dev/github.com/go-monolith/mono
-- **Examples**: [examples](../../../examples/basic/README.md)
-- **GitHub**: https://github.com/go-monolith/mono
-
----
-
-Let's start with [Modules](modules.md)!
+- [Modules](modules.md)
+- [Services](services/README.md)
+- [Event Consumers](consumers/README.md)
+- Working code: the [basic example](../../../examples/basic/README.md) and the [multi-module example](../../../examples/multi-module/README.md)

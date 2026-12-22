@@ -14,7 +14,7 @@ Read it when you add a module that calls another one, or when you move existing 
 - Testing a module without NATS using `monotest`
 
 **Prerequisites:**
-- [Modules](../core-concepts/modules.md) and [Services](../core-concepts/services.md)
+- [Modules](../core-concepts/modules.md) and [Services](../core-concepts/services/README.md)
 - [Inter-Module Communication](../core-concepts/inter-module-communication.md)
 
 **Working code:** the [multi-module example](../../../examples/multi-module/README.md) follows this guide, with a conformance test per module.

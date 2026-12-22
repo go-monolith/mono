@@ -130,7 +130,7 @@ The framework API emphasizes interfaces over concrete types:
 
 ## Common Patterns
 
-Short versions of the most common calls. The [Quick Start](../getting-started/quickstart.md), [Services](../core-concepts/services.md) and [Event Consumers](../core-concepts/consumers.md) pages explain them in full.
+Short versions of the most common calls. The [Quick Start](../getting-started/quickstart.md), [Services](../core-concepts/services/README.md) and [Event Consumers](../core-concepts/consumers/README.md) pages explain them in full.
 
 ### Creating an Application
 

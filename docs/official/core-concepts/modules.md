@@ -2,7 +2,7 @@
 
 Modules are the fundamental unit of organization in the Monolith Framework. A module is an independent component with a well-defined lifecycle and clear responsibilities.
 
-Read this page to learn what a module is, the order in which the framework calls it, and which optional interfaces to implement. The exact signatures are in the [Module API](../api/module.md); how modules talk to each other is in [Services](services.md) and [Inter-Module Communication](inter-module-communication.md).
+Read this page to learn what a module is, the order in which the framework calls it, and which optional interfaces to implement. The exact signatures are in the [Module API](../api/module.md); how modules talk to each other is in [Services](services/README.md) and [Inter-Module Communication](inter-module-communication.md).
 
 ## Module Interface
 
@@ -444,10 +444,12 @@ Every name in `Dependencies()` needs a stand-in container (`monotest.WithDepende
 
 ## Next Steps
 
-- Learn about [Inter-Module Communication](inter-module-communication.md) patterns
+- Learn how modules call each other: [Services](services/README.md)
+- Learn how modules react to each other: [Event Consumers](consumers/README.md)
+- Compare all patterns: [Inter-Module Communication](inter-module-communication.md)
 - Explore [Module Examples](../../../examples/multi-module/README.md)
 - Review the [Event Emitter Example](../../../examples/event-emitter/README.md)
 
 ---
 
-Ready to learn about inter-module communication? Continue to [Inter-Module Communication](inter-module-communication.md).
+Ready to connect modules? Continue to [Services](services/README.md).

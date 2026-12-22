@@ -12,8 +12,15 @@
 
 * [🧠 Core Concepts](core-concepts/README.md)
 * [📦 Modules](core-concepts/modules.md)
-* [🔌 Services](core-concepts/services.md)
-* [🎤 Event Consumers](core-concepts/consumers.md)
+* [🔌 Services](core-concepts/services/README.md)
+  * [Request-Reply Services](core-concepts/services/request-reply.md)
+  * [Queue Group Services](core-concepts/services/queue-group.md)
+  * [Stream Consumer Services](core-concepts/services/stream-consumer.md)
+  * [Cron Services](core-concepts/services/cron.md)
+  * [Channel Services](core-concepts/services/channel.md)
+* [🎤 Event Consumers](core-concepts/consumers/README.md)
+  * [Event Consumers (NATS Core)](core-concepts/consumers/event-consumer.md)
+  * [Event Stream Consumers (JetStream)](core-concepts/consumers/event-stream-consumer.md)
 * [🔗 Inter-Module Communication](core-concepts/inter-module-communication.md)
 * [📐 Architecture](core-concepts/architecture.md)
 

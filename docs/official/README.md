@@ -28,7 +28,7 @@ Powered by NATS.io's distributed architecture, your application can seamlessly e
 
 - **Distributed Modular Monolith** - Start simple, scale horizontally without code changes
 - **NATS.io Powered** - Built on NATS distributed messaging for high scalability and resilience
-- **Embedded NATS** - Every instance runs an embedded NATS server; instances form a cluster with `WithNATSClustering` (or a NATS config file) for HA deployments
+- **Embedded NATS** - By default every instance runs its own NATS server; instances form a cluster with `WithNATSClustering` (or a NATS config file) for HA deployments, or connect to a NATS server you operate with `WithNATSExternalServer`
 - **Event-Driven Communication** - Publish/subscribe patterns for loose coupling
 - **Five Service Patterns** - Channel, Request-Reply, Queue Group, Stream Consumer, and Cron services
 - **JetStream Persistence** - Durable messaging with at-least-once delivery guarantees
@@ -93,7 +93,9 @@ func main() {
 | Build your first module quickly      | [⚡ Quick Start](getting-started/quickstart.md)                |
 | Understand how to organize your app  | [📁 Project Structure](getting-started/project-structure.md)   |
 | Learn how modules work and their lifecycle | [Modules](core-concepts/modules.md)                      |
-| Learn the Service and Event communication patterns | [Inter-Module Communication](core-concepts/inter-module-communication.md) |
+| Let one module call another | [Services](core-concepts/services/README.md) |
+| Let modules react to what happens elsewhere | [Event Consumers](core-concepts/consumers/README.md) |
+| Choose between the communication patterns | [Inter-Module Communication](core-concepts/inter-module-communication.md) |
 | Understand the framework architecture | [Architecture](core-concepts/architecture.md)                 |
 | Add authentication or observability  | [🎁 Contrib Middleware](contrib/README.md)                    |
 | Look up API details                  | [📚 API Reference](api/README.md), or the [godoc](https://pkg.go.dev/github.com/go-monolith/mono) |

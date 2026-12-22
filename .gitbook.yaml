@@ -21,6 +21,8 @@ redirects:
   modules: core-concepts/modules.md
   architecture: core-concepts/architecture.md
   communication: core-concepts/inter-module-communication.md
+  services: core-concepts/services/README.md
+  consumers: core-concepts/consumers/README.md
 
   # Guide section
   guide: guides/README.md
