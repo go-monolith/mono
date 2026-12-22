@@ -110,9 +110,13 @@ type ConsumerRecord struct {
 	// DeadLetter is the registration's configuration; nil when it has none.
 	DeadLetter *types.DeadLetterConfig
 
-	GivenUp      atomic.Int64 // advisories: MaxDeliver reached
-	Terminated   atomic.Int64 // advisories: message terminated
-	DeadLettered atomic.Int64 // dead letters stored
+	HandlerErrors atomic.Int64 // handler calls that failed, panics included
+	HandlerPanics atomic.Int64
+	Undecodable   atomic.Int64 // messages left out of a batch
+	FetchFailures atomic.Int64
+	GivenUp       atomic.Int64 // advisories: MaxDeliver reached
+	Terminated    atomic.Int64 // advisories: message terminated
+	DeadLettered  atomic.Int64 // dead letters stored
 }
 
 // NewConsumerRecord returns the record of one consumer.
@@ -401,6 +405,12 @@ type ReplicaRaiser interface {
 
 var _ ReplicaRaiser = (*eventbus.NatsJetStream)(nil)
 
+// deadLetterOverlapHelp is the way out when another stream listens on the
+// subjects of a dead-letter stream, usually an audit stream on all advisories.
+const deadLetterOverlapHelp = "a subject belongs to one stream. Narrow the subjects of the stream in the way so that they leave out " +
+	MaxDeliveriesAdvisoryPrefix + "> (which $JS.EVENT.ADVISORY.> and $JS.EVENT.ADVISORY.CONSUMER.> include) and mono.dead-letter.>, " +
+	"or remove DeadLetter from the registrations"
+
 // ensureStreamExists creates a stream shared by all registrations. One that
 // exists keeps whatever limits an operator gave it; only its replicas are
 // raised to the framework's default, never lowered. When that fails the stream
@@ -426,7 +436,7 @@ func (lm *lifecycleManager) ensureStreamExists(ctx context.Context, es types.Eve
 		return fmt.Errorf("failed to look up stream %s: %w", cfg.Name, err)
 	}
 	if _, err := es.CreateOrUpdateStream(ctx, cfg); err != nil {
-		err = lm.streamPlan.ExplainSubjectsOverlap(ctx, es, cfg, "framework's dead-letter handling", err)
+		err = lm.streamPlan.explainSubjectsOverlap(ctx, es, cfg, "framework's dead-letter handling", deadLetterOverlapHelp, err)
 		return fmt.Errorf("failed to create stream %s: %w", cfg.Name, err)
 	}
 	return nil

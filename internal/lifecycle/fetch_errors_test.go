@@ -99,7 +99,7 @@ func TestFetchLoops_BackOffOnEmptyFailedBatch(t *testing.T) {
 				StreamConsumerConfig: &types.StreamConsumerConfig{Fetch: types.FetchConfig{BatchSize: 1, Timeout: time.Second}}}, &ConsumerRecord{})
 		},
 		"cron": func(lm *lifecycleManager, ctx context.Context, c jetstream.Consumer) {
-			lm.runCronConsumerLoop(ctx, c, &types.ServiceEntry{Name: "tick"})
+			lm.runCronConsumerLoop(ctx, c, &types.ServiceEntry{Name: "tick"}, &ConsumerRecord{})
 		},
 		"event stream consumer": func(lm *lifecycleManager, ctx context.Context, c jetstream.Consumer) {
 			lm.runEventStreamConsumerLoop(ctx, c, types.EventStreamConsumerEntry{

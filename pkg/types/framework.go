@@ -55,6 +55,24 @@ type MonoFramework interface {
 	// wait. It returns nil before Start and after Stop.
 	SubscriptionStats() []SubscriptionStats
 
+	// StreamConsumerStats returns a snapshot of every pull consumer the
+	// framework runs (stream consumer services, event stream consumers, cron
+	// services): how far it is behind, what awaits acknowledgement, whether it
+	// still exists, and this instance's counters (handler errors, failed
+	// fetches, messages given up after MaxDeliver).
+	//
+	// It makes one JetStream request per consumer, so call it at the rate of a
+	// metrics scrape, not on a hot path. It returns within about 5 seconds, or
+	// when ctx ends if that is earlier; a consumer that could not be read has
+	// Error set. It returns nil before Start and after Stop.
+	StreamConsumerStats(ctx context.Context) []StreamConsumerStats
+
+	// StreamHealth returns a snapshot of every stream those consumers read
+	// from: its size, lost data, replicas and sources. It makes one JetStream
+	// request per stream and is bounded like StreamConsumerStats. It is not
+	// part of Health().Healthy, for the reason JetStream.Available is not.
+	StreamHealth(ctx context.Context) []StreamHealth
+
 	// ModuleBoundaries returns, for every started module, how it used its
 	// declared boundaries: the dependency services it looked up, the declared
 	// dependencies it never used, the consumed contracts it has not used so

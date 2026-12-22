@@ -520,6 +520,7 @@ func (lm *lifecycleManager) startStatsLog() {
 						"pool_active", s.PoolActive, "pool_queued", s.PoolQueued, "max_concurrency", s.MaxConcurrency, "max_pending", s.MaxPending,
 						"rejected", s.Rejected, "expired", s.Expired, "dropped_at_shutdown", s.DroppedAtShutdown)
 				}
+				lm.logStreamConsumerStats(ctx)
 			}
 		}
 	}()
@@ -2722,7 +2723,7 @@ func (lm *lifecycleManager) setupCronService(ctx context.Context, entry *types.S
 	lm.streamConsumers[consumerKey] = cancel
 	lm.mu.Unlock()
 
-	go lm.runCronConsumerLoop(loopCtx, consumer, entry)
+	go lm.runCronConsumerLoop(loopCtx, consumer, entry, record)
 
 	lm.logger.Info("Cron service started",
 		"service", entry.Name,
@@ -2751,9 +2752,10 @@ func (lm *lifecycleManager) purgeCronSchedule(ctx context.Context, es types.Even
 // runCronConsumerLoop fetches scheduled occurrences one at a time and dispatches
 // each to the handler. Unlike the stream-consumer loop, the framework owns
 // acknowledgement here (see dispatchCronTick).
-func (lm *lifecycleManager) runCronConsumerLoop(ctx context.Context, consumer jetstream.Consumer, entry *types.ServiceEntry) {
+func (lm *lifecycleManager) runCronConsumerLoop(ctx context.Context, consumer jetstream.Consumer, entry *types.ServiceEntry, record *ConsumerRecord) {
 	fetchErrs := newFetchErrorReporter(lm.logger, "Cron fetch error", "service", entry.Name)
 	fetchErrs.WatchJetStreamConsumer(consumer)
+	fetchErrs.total = &record.FetchFailures
 	for {
 		select {
 		case <-ctx.Done():
@@ -2801,7 +2803,7 @@ func (lm *lifecycleManager) runCronConsumerLoop(ctx context.Context, consumer je
 					}
 					return
 				}
-				lm.dispatchCronTick(hctx, entry, eventbus.WrapJetStreamMsg(msg))
+				record.countHandlerError(lm.dispatchCronTick(hctx, entry, eventbus.WrapJetStreamMsg(msg)))
 				lm.endHandler()
 			}
 
@@ -2823,8 +2825,8 @@ func (lm *lifecycleManager) runCronConsumerLoop(ctx context.Context, consumer je
 // the handler's behalf: Ack on nil, Nak on error (including a recovered panic).
 // While the handler runs the server is told that the occurrence is in
 // progress, so one that takes longer than AckWait is not delivered again
-// (see KeepCronOccurrence).
-func (lm *lifecycleManager) dispatchCronTick(ctx context.Context, entry *types.ServiceEntry, msg *types.Msg) {
+// (see KeepCronOccurrence). It returns the handler's error, already logged.
+func (lm *lifecycleManager) dispatchCronTick(ctx context.Context, entry *types.ServiceEntry, msg *types.Msg) error {
 	stopProgress := KeepCronOccurrence(msg, lm.cronProgressEvery(), lm.logger,
 		"service", entry.Name, "module", entry.ModuleName, "subject", entry.Subject)
 	err := lm.invokeCronHandler(ctx, entry, msg)
@@ -2835,11 +2837,12 @@ func (lm *lifecycleManager) dispatchCronTick(ctx context.Context, entry *types.S
 		if nakErr := msg.Nak(); nakErr != nil {
 			lm.logger.Error("Cron Nak failed", "service", entry.Name, "error", nakErr)
 		}
-		return
+		return err
 	}
 	if ackErr := msg.Ack(); ackErr != nil {
 		lm.logger.Error("Cron Ack failed", "service", entry.Name, "error", ackErr)
 	}
+	return nil
 }
 
 // invokeCronHandler calls the handler, converting a panic into an error (with
@@ -3032,6 +3035,7 @@ func (lm *lifecycleManager) runEventStreamConsumerLoop(
 
 	fetchErrs := newFetchErrorReporter(lm.logger, "Fetch error", "event", eventName)
 	fetchErrs.WatchJetStreamConsumer(consumer)
+	fetchErrs.total = &record.FetchFailures
 	for {
 		select {
 		case <-ctx.Done():
@@ -3097,6 +3101,7 @@ func (lm *lifecycleManager) runEventStreamConsumerLoop(
 				return
 			}
 			err = invokeBatchHandler(hctx, entry.Handler, batch)
+			record.countHandlerError(err)
 			lm.TerminateUndecodable(hctx, record, err)
 			lm.endHandler()
 			if err != nil {
@@ -3118,6 +3123,7 @@ func (lm *lifecycleManager) runStreamConsumerLoop(
 	cfg := entry.StreamConsumerConfig
 	fetchErrs := newFetchErrorReporter(lm.logger, "Fetch error", "service", entry.Name)
 	fetchErrs.WatchJetStreamConsumer(consumer)
+	fetchErrs.total = &record.FetchFailures
 
 	for {
 		select {
@@ -3188,6 +3194,7 @@ func (lm *lifecycleManager) runStreamConsumerLoop(
 				return
 			}
 			err = invokeBatchHandler(hctx, entry.StreamConsumerHandler, batch)
+			record.countHandlerError(err)
 			lm.TerminateUndecodable(hctx, record, err)
 			lm.endHandler()
 			if err != nil {

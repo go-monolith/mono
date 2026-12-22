@@ -222,7 +222,7 @@ for name, moduleHealth := range health.Modules {
 func (app MonoApplication) SubscriptionStats() []SubscriptionStats
 ```
 
-Returns one snapshot per framework-managed NATS subscription: request-reply service, queue group and event consumer. JetStream-based stream, event stream and cron consumers are not included. It returns nil unless the application is running. Export it as metrics, or enable [`WithSubscriptionStatsLogInterval`](#withsubscriptionstatsloginterval) for a periodic Debug log.
+Returns one snapshot per framework-managed NATS subscription: request-reply service, queue group and event consumer. Stream, event stream and cron consumers pull from JetStream and are reported by [`StreamConsumerStats`](#streamconsumerstats). It returns nil unless the application is running. Export it as metrics, or enable [`WithSubscriptionStatsLogInterval`](#withsubscriptionstatsloginterval) for a periodic Debug log.
 
 | Group | Fields |
 |-------|--------|
@@ -230,6 +230,33 @@ Returns one snapshot per framework-managed NATS subscription: request-reply serv
 | NATS client buffer | `PendingMsgs`, `PendingBytes`, `Dropped`, `Delivered` |
 | Worker pool | `PoolActive`, `PoolQueued`, `MaxConcurrency`, `MaxPending` |
 | Framework counters | `Rejected`, `Expired`, `DroppedAtShutdown` |
+
+#### StreamConsumerStats
+
+```go
+func (app MonoApplication) StreamConsumerStats(ctx context.Context) []types.StreamConsumerStats
+```
+
+Returns one snapshot per stream consumer service, event stream consumer and cron service. It returns nil unless the application is running. The type has no alias in the root package: import `github.com/go-monolith/mono/pkg/types`.
+
+| Group | Fields |
+|-------|--------|
+| Identity | `Kind` (`stream_consumer`, `event_stream_consumer`, `cron`), `Module`, `Name`, `Stream`, `Consumer` |
+| From the server, for all instances | `NumPending` (how far behind), `NumAckPending`, `NumRedelivered`, `NumWaiting`, `DeliveredStreamSeq`, `AckFloorStreamSeq`, `Paused`, `PauseRemaining`, `Gone` (the consumer or its stream does not exist) |
+| Counters of this instance since `Start` | `HandlerErrors`, `HandlerPanics`, `Undecodable`, `FetchFailures`, `GivenUp` (after `MaxDeliver`), `Terminated`, `DeadLettered` |
+| `Error` | Why the server's part is missing; empty when it was read |
+
+- **One JetStream request per consumer.** Call it at the rate of a metrics scrape, not on a hot path. It returns within 5 seconds (2 per lookup), or when `ctx` ends if that is earlier; the counters are reported also for a consumer that could not be read.
+- **Aggregating instances:** sum the counters, but take the server's fields from any one instance. `GivenUp` and `Terminated` are counted by one instance per message.
+- **What to alert on:** a growing `NumPending`, `Gone`, and any increase of `GivenUp` (see [Dead Letters](container.md#dead-letters)). Not `NumRedelivered`: it includes given-up messages for as long as the stream stores them.
+
+#### StreamHealth
+
+```go
+func (app MonoApplication) StreamHealth(ctx context.Context) []types.StreamHealth
+```
+
+Returns one snapshot per stream those consumers read from, sorted by name: `Msgs`, `Bytes`, `Consumers`, `LostMsgs` and `LostBytes` (data the server found missing), `Leader`, `Replicas` (`Current`, `Offline`, `Lag`, `Active`), `Moving` (a scale or move is in progress, nats-server 2.15 and later) and `Sources` (`Lag`, `Error`). It makes one request per stream, with the same bounds as `StreamConsumerStats`. It is not part of `Health().Healthy`: in a cluster without quorum every instance would be marked unhealthy.
 
 #### ModuleBoundaries
 
@@ -1196,7 +1223,7 @@ Without the option the call goes through, is warned once, and appears in [`Modul
 func WithSubscriptionStatsLogInterval(d time.Duration) MonoFrameworkOption
 ```
 
-Logs [`SubscriptionStats`](#subscriptionstats) for every pooled subscription at Debug level every `d`.
+Logs [`SubscriptionStats`](#subscriptionstats) for every pooled subscription, and [`StreamConsumerStats`](#streamconsumerstats) for every pull consumer (one JetStream request each), at Debug level every `d`.
 
 | Property | Value |
 |----------|-------|
