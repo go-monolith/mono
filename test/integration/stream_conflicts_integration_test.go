@@ -377,6 +377,43 @@ func TestIntegration_WorkQueue_RenamedService(t *testing.T) {
 	mustStartConflict(t, dir, module("ingest"))
 }
 
+// TestIntegration_WorkQueue_FilterRemovedOnUpdate: an application drops one of
+// its two services on a work-queue stream and removes the filter of the other,
+// whose consumer exists. The plan sees one registration, so the server decides:
+// since nats-server v2.15 it rejects the update (before, two consumers competed
+// for the messages), and Start names the consumer left behind.
+func TestIntegration_WorkQueue_FilterRemovedOnUpdate(t *testing.T) {
+	dir := t.TempDir()
+	service := func(name, filter string) *conflictReg {
+		cfg := conflictConfig("JOBS", mono.WorkQueuePolicy, "jobs.>")
+		cfg.Consumer.FilterSubject = filter
+		return conflictService(name, cfg)
+	}
+	_, stop := mustStartConflict(t, dir, &conflictModule{name: "orders", regs: []*conflictReg{
+		service("ingest", "jobs.eu.>"), service("intake", "jobs.us.>"),
+	}})
+	stop()
+
+	unfiltered := func() *conflictModule {
+		return &conflictModule{name: "orders", regs: []*conflictReg{service("ingest", "")}}
+	}
+	_, _, err := startConflict(t, dir, unfiltered())
+	if !errors.Is(err, monoerrors.ErrWorkQueueConsumerConflict) {
+		t.Fatalf("Start error = %v, want ErrWorkQueueConsumerConflict", err)
+	}
+	requireAPIError(t, err, 10099)
+	requireMentions(t, err, "JOBS", "stream consumer service orders.ingest", "orders-intake",
+		"stream consumer service orders.intake", "nats consumer rm")
+
+	// The way out the error names works.
+	operator, stop := mustStartConflict(t, dir)
+	if err := conflictStream(t, operator, "JOBS").DeleteConsumer(context.Background(), "orders-intake"); err != nil {
+		t.Fatalf("delete the old consumer: %v", err)
+	}
+	stop()
+	mustStartConflict(t, dir, unfiltered())
+}
+
 // TestIntegration_WorkQueue_OverlappingServices: two services of one
 // work-queue stream whose subjects overlap are rejected before anything is
 // created; services on subjects that do not overlap are not.

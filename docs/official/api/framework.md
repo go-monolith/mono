@@ -651,6 +651,8 @@ mono.WithNATSClientOptions(
 
 The framework applies its defaults first (connection name; an error handler that logs slow consumers and other client errors with subject and queue group; disconnect, reconnect and closed handlers; a drain timeout), then these, so they can add to or override the defaults.
 
+An option that sets TLS (`nats.Secure`, `nats.ClientTLSConfig`, or a function that sets `nats.Options.TLSConfig`) requires TLS: the connection fails with `nats.ErrSecureConnWanted` when the server does not offer it, and an in-process connection to a server with TLS uses TLS too.
+
 #### WithNATSConfigFile
 
 ```go
@@ -685,6 +687,18 @@ mono.NewMonoApplication(
 - **Listen address:** without a config file the client listener binds `127.0.0.1`. With a config file that sets no `host` (or `listen`), and without `WithNATSHost`, nats-server's own default applies and the listener accepts connections on every interface, without authentication unless the file configures it. This is logged at Warn when the server starts, and the `NATS server started` line reports the address the server is bound to. Use `WithNATSHost("127.0.0.1")`, or set the host in the file, to keep the client port private.
 - File existence and validity are checked when `NewMonoApplication` starts the embedded server, not when the option is applied.
 - **No configuration reload** (since v0.2.22): the file is read once, when the server starts. A reload (`nats server config reload`, a system account request) is refused with nats-server's error "can only reload config when a file is provided using -c or --config". The server would parse the file again and apply it alone, without what the options added (JetStream, client TLS or AutoTLS, route authorization and TLS, the system account user). To change the configuration, restart the application.
+
+##### Consumers per stream
+
+The server allows 1000 consumers on a stream that sets no `MaxConsumers`. Each watcher of a KV bucket counts as one, and a bucket cannot set its own limit. Change the default for all streams in the config file (`-1` for no limit):
+
+```
+jetstream {
+  limits { default_max_consumers: 5000 }
+}
+```
+
+In client-only mode ([`WithNATSExternalServer`](#withnatsexternalserver)) this is a setting of the external server.
 
 For NATS configuration file format and options, see the [NATS Server Configuration documentation](https://docs.nats.io/running-a-nats-service/configuration).
 
@@ -848,6 +862,7 @@ mono.NewMonoApplication(
 - **Connecting.** The initial connection is retried while no server is reachable, for at most [`WithStartupReadyTimeout`](#withstartupreadytimeout) (default 10s), so the application can start next to a server that is still starting. An authentication or TLS failure, or a missing file, fails at once. Once connected the client reconnects without limit; override with `nats.MaxReconnects` in [`WithNATSClientOptions`](#withnatsclientoptions).
 - **TLS** is used with `RequireTLS`, a `tls://` URL, `CAFile` or `CertFile`. The framework does not require TLS by itself: set `RequireTLS` in production. The startup log line `NATS client connected to external server` reports the server, its cluster and `tls`.
 - **Not combined with** the options of the embedded server: `WithNATSHost`, `WithNATSPort`, `WithNATSDontListen`, `WithNATSInProcessConn`, `WithNATSConfigFile`, `WithNATSLogging`, `WithNATSMaxPayload`, `WithNATSClustering`, `WithNATSServerName`, `WithNATSClusterAuth`, `WithNATSClusterTLS`, `WithNATSSystemAccount`, `WithNATSClientTLS`, `WithNATSAutoTLS`, `WithJetStreamStorageDir` and `WithJetStreamDomain` make `NewMonoApplication` fail. `WithNATSClientName`, `WithNATSClientOptions` and `WithStartupReadyTimeout` apply.
+- **Subject permissions before nats-server 2.16.** That release changes the default format of acknowledgement subjects from `$JS.ACK.<stream>.<consumer>...` to `$JS.ACK.<domain>.<account hash>.<stream>.<consumer>...` (feature flag `js_ack_fc_v2`). If the application's user has permissions, or its account has imports or exports, on `$JS.ACK.<stream>.>` or `$JS.FC.<stream>.>`, update them before the server is upgraded to 2.16. `$JS.ACK.>` and `$JS.FC.>` need no change.
 - `Stop` drains and closes the connection; the external server keeps running.
 
 ### JetStream Configuration

@@ -177,7 +177,7 @@ The streams the framework creates for stream consumer, event stream consumer and
 | `StreamConfig.Replicas` | Per stream consumer service or event stream |
 | `CronServiceConfig.Replicas` | Per cron service |
 
-A replicated stream keeps working while fewer than half of its replicas are down, so **2 replicas tolerate no loss**. Use 3 in a cluster of at least three servers (5 is the maximum). Raising the value later updates existing streams in place.
+A replicated stream keeps working while fewer than half of its replicas are down, so **2 replicas tolerate no loss**. Use 3 in a cluster of at least three servers (5 is the maximum). Raising the value later updates existing streams in place. Do not combine that with an upgrade to nats-server v2.15: see [Rolling a cluster to nats-server v2.15](upgrading.md#rolling-a-cluster-to-nats-server-v215).
 
 ## Startup, Readiness and Health
 
