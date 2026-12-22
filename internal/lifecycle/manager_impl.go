@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
+	"runtime/debug"
 	"slices"
 	"sort"
 	"strings"
@@ -318,15 +319,21 @@ func (lm *lifecycleManager) newLoopContext() (context.Context, context.CancelFun
 
 // beginHandler is called by a fetch loop right before it hands a fetched batch
 // (or cron occurrence) to the handler. It returns the handler context and
-// true, or false when shutdown has begun: the fetch context is cancelled
-// under the same lock, so once Stop has cancelled it no new handler can start
-// and the batch is left unacknowledged for redelivery. A handler that was
-// admitted is counted until endHandler, and Stop waits for that count to
-// reach zero.
-func (lm *lifecycleManager) beginHandler() (context.Context, bool) {
+// true, or false when the loop has been told to stop: the fetch context is
+// cancelled under the same lock, so once Stop has cancelled it no new handler
+// can start and the batch is left unacknowledged for redelivery. A handler
+// that was admitted is counted until endHandler, and Stop waits for that count
+// to reach zero.
+//
+// loopCtx is the loop's own context (see newLoopContext), a child of the fetch
+// context the loop was started under. It is checked, not lm.fetchCtx: after a
+// failed Start resetSubscriptionState has installed a new, live fetch context,
+// and a loop of the failed attempt whose Fetch returned only then handed its
+// batch to a module that the rollback had stopped.
+func (lm *lifecycleManager) beginHandler(loopCtx context.Context) (context.Context, bool) {
 	lm.mu.Lock()
 	defer lm.mu.Unlock()
-	if lm.fetchCtx != nil && lm.fetchCtx.Err() != nil {
+	if loopCtx.Err() != nil {
 		return nil, false
 	}
 	lm.inFlightHandlers.Add(1)
@@ -905,6 +912,22 @@ func (lm *lifecycleManager) Start(ctx context.Context) (err error) {
 		}
 	}()
 
+	// Modules started so far, for the rollback.
+	started := []string{}
+
+	// A panic of module code that no step below recovers itself must not
+	// skip the rollback: it becomes the error of this Start. Deferred last,
+	// so it runs before the rollback of the middleware and plugins above.
+	defer func() {
+		if r := recover(); r != nil {
+			lm.logger.Error("Panic during start", "panic", r, "stack", string(debug.Stack()))
+			err = fmt.Errorf("%w: during start: %v", monoerrors.ErrModulePanic, r)
+			if len(started) > 0 {
+				err = lm.rollback(rollbackCtx(), started, err)
+			}
+		}
+	}()
+
 	// Step 1: Detect and build middleware chain
 	lm.detectMiddlewareModules()
 
@@ -920,14 +943,8 @@ func (lm *lifecycleManager) Start(ctx context.Context) (err error) {
 	if lm.middlewareChain != nil {
 		for _, mw := range lm.middlewareChain.Middlewares() {
 			lm.logger.Info("Starting middleware module", "module", mw.Name())
-			if err := lm.checkJetStreamRequired(mw); err != nil {
-				return monoerrors.WrapModuleStartFailed(mw.Name(), err)
-			}
-			if err := lm.registerMiddlewareServices(mw); err != nil {
-				return fmt.Errorf("failed to register services of middleware module %s: %w", mw.Name(), err)
-			}
-			if err := mw.Start(ctx); err != nil {
-				return fmt.Errorf("failed to start middleware module %s: %w", mw.Name(), err)
+			if err := lm.startMiddlewareModule(ctx, mw); err != nil {
+				return err
 			}
 			startedMiddleware = append(startedMiddleware, mw)
 			// Started again: its final Stop comes with this start's.
@@ -951,7 +968,11 @@ func (lm *lifecycleManager) Start(ctx context.Context) (err error) {
 		for _, module := range ordered {
 			if emitter, ok := module.(types.EventEmitterModule); ok {
 				lm.logger.Debug("Collecting event definitions", "module", module.Name())
-				for _, eventDef := range emitter.EmitEvents() {
+				eventDefs, err := lm.collectEvents(module.Name(), emitter)
+				if err != nil {
+					return err
+				}
+				for _, eventDef := range eventDefs {
 					if err := lm.eventRegistry.RegisterEvent(eventDef); err != nil {
 						return fmt.Errorf("failed to register event from %s: %w", module.Name(), err)
 					}
@@ -959,9 +980,6 @@ func (lm *lifecycleManager) Start(ctx context.Context) (err error) {
 			}
 		}
 	}
-
-	// Track started modules for rollback
-	started := []string{}
 
 	// Step 4: Start each module in dependency order
 	for _, module := range ordered {
@@ -1009,6 +1027,43 @@ func (lm *lifecycleManager) Start(ctx context.Context) (err error) {
 
 	lm.logger.Info("All modules started successfully")
 	return nil
+}
+
+// startMiddlewareModule registers the services of a middleware module and
+// starts it. A panic of either is returned as an error, like that of a
+// module's Start (see startModule), so that the caller rolls back what was
+// started before it. As with a Start that returned an error, the middleware
+// itself is not stopped.
+func (lm *lifecycleManager) startMiddlewareModule(ctx context.Context, mw types.MiddlewareModule) (err error) {
+	name := mw.Name()
+	defer func() {
+		if r := recover(); r != nil {
+			err = monoerrors.WrapModulePanic(name, "start", r)
+			lm.logger.Error("Middleware module panic during start", "module", name, "panic", r, "stack", string(debug.Stack()))
+		}
+	}()
+	if err := lm.checkJetStreamRequired(mw); err != nil {
+		return monoerrors.WrapModuleStartFailed(name, err)
+	}
+	if err := lm.registerMiddlewareServices(mw); err != nil {
+		return fmt.Errorf("failed to register services of middleware module %s: %w", name, err)
+	}
+	if err := mw.Start(ctx); err != nil {
+		return fmt.Errorf("failed to start middleware module %s: %w", name, err)
+	}
+	return nil
+}
+
+// collectEvents calls EmitEvents of the module named moduleName and returns a
+// panic of it as an error.
+func (lm *lifecycleManager) collectEvents(moduleName string, emitter types.EventEmitterModule) (defs []types.BaseEventDefinition, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = monoerrors.WrapModulePanic(moduleName, "emit events", r)
+			lm.logger.Error("Module panic in EmitEvents", "module", moduleName, "panic", r, "stack", string(debug.Stack()))
+		}
+	}()
+	return emitter.EmitEvents(), nil
 }
 
 // registerMiddlewareServices binds a container to a middleware module and,
@@ -1184,7 +1239,7 @@ func (lm *lifecycleManager) startModule(ctx context.Context, module types.Module
 	// Step 4: Register event consumers if EventConsumerModule
 	if lm.eventRegistry != nil {
 		if eventConsumer, ok := module.(types.EventConsumerModule); ok {
-			if err := eventConsumer.RegisterEventConsumers(lm.eventRegistry); err != nil {
+			if err := eventConsumer.RegisterEventConsumers(registry.NewScopedEventRegistry(lm.eventRegistry, rec)); err != nil {
 				return monoerrors.WrapModuleStartFailed(moduleName, err)
 			}
 		}
@@ -1686,9 +1741,17 @@ func (lm *lifecycleManager) Stop(ctx context.Context) error {
 }
 
 // stopModule stops a single module with panic recovery. A Stop that does not
-// return after its context ended is abandoned (see RunStop).
-func (lm *lifecycleManager) stopModule(ctx context.Context, module types.Module) error {
+// return after its context ended is abandoned (see RunStop), and so is a
+// middleware hook called before or after it (see runStopHooks). The error of
+// such a hook is returned beside that of the module.
+func (lm *lifecycleManager) stopModule(ctx context.Context, module types.Module) (err error) {
 	moduleName := module.Name()
+	var hookErrs []error
+	defer func() {
+		if len(hookErrs) > 0 {
+			err = errors.Join(append([]error{err}, hookErrs...)...)
+		}
+	}()
 
 	lm.logger.Info("Stopping module", "module", moduleName)
 
@@ -1699,7 +1762,7 @@ func (lm *lifecycleManager) stopModule(ctx context.Context, module types.Module)
 			ModuleName: moduleName,
 			Metadata:   make(map[string]any),
 		}
-		lm.middlewareChain.RunModuleLifecycle(ctx, event)
+		hookErrs = append(hookErrs, lm.runStopHooks(ctx, event)...)
 	}
 
 	panicValue, err := lm.RunStop(ctx, "module", moduleName, module.Stop)
@@ -1718,7 +1781,7 @@ func (lm *lifecycleManager) stopModule(ctx context.Context, module types.Module)
 				Error:      err,
 				Metadata:   make(map[string]any),
 			}
-			lm.middlewareChain.RunModuleLifecycle(ctx, event)
+			hookErrs = append(hookErrs, lm.runStopHooks(ctx, event)...)
 		}
 
 		return monoerrors.WrapModuleStopFailed(moduleName, err)
@@ -1732,7 +1795,7 @@ func (lm *lifecycleManager) stopModule(ctx context.Context, module types.Module)
 			Error:      nil,
 			Metadata:   make(map[string]any),
 		}
-		lm.middlewareChain.RunModuleLifecycle(ctx, event)
+		hookErrs = append(hookErrs, lm.runStopHooks(ctx, event)...)
 	}
 
 	lm.logger.Info("Module stopped", "module", moduleName)
@@ -2682,7 +2745,7 @@ func (lm *lifecycleManager) runCronConsumerLoop(ctx context.Context, consumer je
 				// The handler gets the runtime context, not the loop context. An
 				// occurrence fetched after shutdown began is Nak'd like the
 				// cancelled case above, so it is redelivered promptly.
-				hctx, ok := lm.beginHandler()
+				hctx, ok := lm.beginHandler(ctx)
 				if !ok {
 					if nakErr := msg.Nak(); nakErr != nil {
 						lm.logger.Error("Cron Nak on shutdown failed", "service", entry.Name, "error", nakErr)
@@ -2965,7 +3028,7 @@ func (lm *lifecycleManager) runEventStreamConsumerLoop(
 			// Call handler with the runtime context (see runStreamConsumerLoop).
 			// A panic is recovered into an error; acknowledgement stays with the
 			// handler, so whatever it did not Ack is redelivered after AckWait.
-			hctx, ok := lm.beginHandler()
+			hctx, ok := lm.beginHandler(ctx)
 			if !ok {
 				lm.logger.Info("Event stream consumer loop stopping; batch fetched after shutdown began is left for redelivery",
 					"event", eventName, "batch_size", len(batch))
@@ -3054,7 +3117,7 @@ func (lm *lifecycleManager) runStreamConsumerLoop(
 			// shutdown began is left unacknowledged for redelivery. A panic is
 			// recovered into an error; acknowledgement stays with the handler,
 			// so whatever it did not Ack is redelivered after AckWait.
-			hctx, ok := lm.beginHandler()
+			hctx, ok := lm.beginHandler(ctx)
 			if !ok {
 				lm.logger.Info("Stream consumer loop stopping; batch fetched after shutdown began is left for redelivery",
 					"service", entry.Name, "batch_size", len(batch))

@@ -114,28 +114,38 @@ func SubscriptionTarget(subject string) (module string, ok bool) {
 // checkSend validates a publish or request subject: the module addressed must
 // be the module itself, a declared dependency or a plugin, and a service of a
 // declared dependency must be one the module consumes (SubjectUse).
-func (s *scopedEventBus) checkSend(subject string) error {
+func (s *scopedEventBus) checkSend(subject string) error { return CheckSend(s.rec, subject) }
+
+// CheckSend is the check of a publish or request to subject by the module
+// whose recorder is rec, for the paths that do not go through its scoped bus
+// (StreamConsumerServiceClient.PublishMsg). See scopedEventBus.
+func CheckSend(rec *boundary.Recorder, subject string) error {
 	module, service, ok := target(subject)
 	if !ok {
 		return nil
 	}
-	if !s.rec.Allowed(module) {
-		return s.rec.Violation(types.BoundaryViolationUndeclaredServiceSubject, module, subject)
+	if !rec.Allowed(module) {
+		return rec.Violation(types.BoundaryViolationUndeclaredServiceSubject, module, subject)
 	}
 	if service == "" {
 		return nil
 	}
-	return s.rec.SubjectUse(module, service, subject)
+	return rec.SubjectUse(module, service, subject)
 }
 
 // checkSubscribe validates a subscription subject: only the module's own
 // service subjects may be subscribed to, by name or through a wildcard.
-func (s *scopedEventBus) checkSubscribe(subject string) error {
+func (s *scopedEventBus) checkSubscribe(subject string) error { return CheckSubscribe(s.rec, subject) }
+
+// CheckSubscribe is the check of a subscription to subject by the module whose
+// recorder is rec, for the subscriptions the framework makes on the shared bus
+// on the module's behalf (its event consumers).
+func CheckSubscribe(rec *boundary.Recorder, subject string) error {
 	module, ok := SubscriptionTarget(subject)
-	if !ok || module == s.rec.Module() {
+	if !ok || module == rec.Module() {
 		return nil
 	}
-	return s.rec.Violation(types.BoundaryViolationForeignServiceSubscription, module, subject)
+	return rec.Violation(types.BoundaryViolationForeignServiceSubscription, module, subject)
 }
 
 func (s *scopedEventBus) Publish(subject string, data []byte) error {

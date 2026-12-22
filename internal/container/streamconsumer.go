@@ -244,7 +244,8 @@ func (c *streamConsumerClient) Publish(ctx context.Context, data []byte) (types.
 //
 // Subject Handling:
 //   - If msg.Subject is empty, it will be set to the service subject
-//   - If msg.Subject is already set, it will be used as-is
+//   - If msg.Subject is already set, it will be used as-is. A client obtained
+//     from a dependency's container checks it against the module's boundaries
 //   - Headers from msg.Header are included in the published message
 //
 // Returns a PubAck with stream and sequence information on success.

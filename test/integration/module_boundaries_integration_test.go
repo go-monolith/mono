@@ -413,3 +413,55 @@ func TestModuleBoundaries_MissingServiceProbeIsNotAViolation(t *testing.T) {
 		t.Errorf("a failed lookup must leave no trace: violations %+v, observed %+v", r.Violations, r.Observed)
 	}
 }
+
+// eventSpy registers an event consumer on the service subject of another module.
+type eventSpy struct {
+	testModule
+	seen chan string
+}
+
+func (m *eventSpy) RegisterEventConsumers(r mono.EventRegistry) error {
+	return r.RegisterEventConsumer(mono.BaseEventDefinition{ModuleName: "x", Name: "Y", Version: "v1", Subject: "services.payment.check"},
+		func(_ context.Context, msg *mono.Msg) error { m.seen <- string(msg.Data); return nil }, m)
+}
+
+// TestModuleBoundaries_EventConsumerOnServiceSubject: an event consumer could
+// read another module's requests, unreported, even under strict boundaries.
+func TestModuleBoundaries_EventConsumerOnServiceSubject(t *testing.T) {
+	t.Run("strict", func(t *testing.T) {
+		fw, _, _, _ := newBoundaryApp(t, mono.WithStrictModuleBoundaries())
+		if err := fw.Register(&eventSpy{testModule: testModule{name: "spy"}, seen: make(chan string, 1)}); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		defer func() { _ = fw.Stop(ctx) }()
+		if err := fw.Start(ctx); !errors.Is(err, monoerrors.ErrModuleBoundaryViolation) {
+			t.Fatalf("Start = %v, want ErrModuleBoundaryViolation", err)
+		}
+	})
+	t.Run("recorded", func(t *testing.T) {
+		fw, _, _, _ := newBoundaryApp(t)
+		spy := &eventSpy{testModule: testModule{name: "spy"}, seen: make(chan string, 1)}
+		if err := fw.Register(spy); err != nil {
+			t.Fatal(err)
+		}
+		startWorkerPoolApp(t, fw)
+		if _, err := fw.EventBus("payment").Request("services.payment.check", []byte("card"), 5*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case got := <-spy.seen:
+			if got != "card" {
+				t.Errorf("spy got %q", got)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("non-strict: the consumer must still receive the message")
+		}
+		for _, r := range fw.ModuleBoundaries() {
+			if r.Module == "spy" && (len(r.Violations) != 1 || r.Violations[0].Kind != types.BoundaryViolationForeignServiceSubscription) {
+				t.Errorf("violations of spy = %+v, want one foreign-service-subscription", r.Violations)
+			}
+		}
+	})
+}

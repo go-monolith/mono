@@ -361,6 +361,16 @@ See [A Request Always Gets a Reply](error-handling.md#a-request-always-gets-a-re
 - **Now:** the registration, or the plugin's start, fails at once with an error wrapping `monoerrors.ErrJetStreamNotEnabled` (and `ErrModuleStartFailed`).
 - **What to change:** nothing, unless you want your own modules or plugins checked the same way: implement `RequiresJetStream() bool` ([`JetStreamRequiredModule`](../api/module.md#jetstreamrequiredmodule)). To test it, use `monotest.WithJetStreamEnabled(false)`.
 
+### Boundary, rollback and shutdown fixes (v0.2.33)
+
+*v0.2.33.*
+
+- **Event consumers are held to the module boundaries.** A consumer registered on a subject that is or matches another module's `services.*` subject received a copy of that module's requests, unreported. It is now a `foreign-service-subscription` violation: recorded and warned by default, and **a failed `Start` with `WithStrictModuleBoundaries()`**. This includes a consumer on `>`. `events.*`, wildcards below it and custom subjects are not affected.
+- **`PublishMsg` with a subject of its own**, on the stream consumer client of a dependency, is checked like a publish on the event bus (`undeclared-service-subject`, `undeclared-service-use`). A message without a subject, or with the service's own, is not affected.
+- **A blocked middleware hook no longer holds the shutdown.** `OnModuleLifecycle` for `module.stopping` and `module.stopped` is abandoned like a `Stop` that ignores its context, and `Stop` returns `monoerrors.ErrStopAbandoned`. A panic in such a hook is recovered and returned as `monoerrors.ErrModulePanic`; it crashed the process.
+- **A panic in a middleware's `Start`, in `EmitEvents` or in `Dependencies`** makes `Start` fail with `monoerrors.ErrModulePanic` after a rollback, and `Start` can be called again. The application stayed in the starting state with its plugins running.
+- **A failed `Start` no longer hands one more batch** of a stream or event stream consumer to a module it has already stopped. The batch is redelivered.
+
 ## New Features
 
 All optional.

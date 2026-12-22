@@ -193,13 +193,14 @@ What a module receives is wrapped:
   - `Entries()` on the view returns descriptions of the services: copies without the provider's handlers and channels (nil, in both modes). Changing a description does not change the provider.
   - Reading them is not a violation. The first call per dependency is logged once at Warn, because code written against the real entries would find nil handlers.
 - `SetEventBus` gets a **module-scoped bus**. `events.*` and custom subjects pass untouched. Service subjects are checked: see the table.
+- `RegisterEventConsumers` gets a **module-scoped registry** (since v0.2.33): the subject of a consumer is checked like a subscription on the bus.
 
 | Violation kind | What the module did |
 |----------------|---------------------|
 | `register-on-dependency` | Called `Register*`, `Unregister`, `BindModule`, `Set*`, `StartChannelRouters` or `RegisterContract` on a dependency's container |
 | `channel-consumer-mismatch` | Called `GetChannelService` with a `consumerModule` that is not its own name |
-| `undeclared-service-subject` | Published to or requested `services.<module>.<service>` of a module that is not itself, a declared dependency or a plugin (bypassing the port) |
-| `foreign-service-subscription` | Subscribed to another module's service subject, by name or through a wildcard: `>`, `*.>` and `*.billing.charge` receive service subjects as `services.>` does (checked since v0.2.19) |
+| `undeclared-service-subject` | Published to or requested `services.<module>.<service>` of a module that is not itself, a declared dependency or a plugin (bypassing the port), on the event bus or, since v0.2.33, with a subject set on `PublishMsg` of a dependency's stream consumer client |
+| `foreign-service-subscription` | Subscribed to another module's service subject, by name or through a wildcard: `>`, `*.>` and `*.billing.charge` receive service subjects as `services.>` does (checked since v0.2.19). Since v0.2.33 this includes registering an event consumer on such a subject |
 | `undeclared-service-use` | Implements `ConsumeServices()` and looked up a dependency service that is not in the list, or published to or requested its subject on the event bus |
 | `runtime-context-replaced` | Called `SetRuntimeContext` on its event bus, which replaces the context every handler of every module receives (since v0.2.19; in strict mode the call does nothing, as the method returns no error) |
 

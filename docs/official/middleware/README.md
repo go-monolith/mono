@@ -206,6 +206,8 @@ Middleware implementing `OnModuleLifecycle` intercepts lifecycle transitions for
 - **`types.ModuleStoppingEvent` (`"module.stopping"`):** Fired before a module's `Stop()` begins (both during normal shutdown and during rollback). Used by middleware such as `accesslog` to cancel and drain proxies before the provider module closes channels. (Known limit: channel services of a `middleware` module registered after the access log, and providers that close their `in` channel on runtime-context cancellation before modules stop, don't get `module.stopping`, so they are not covered.)
 - **`types.ModuleStoppedEvent` (`"module.stopped"`):** Fired after a module's `Stop()` completes (with `event.Error` set if `Stop` failed).
 
+Return from the two stop hooks when `ctx` ends. Since v0.2.33 a hook that does not is abandoned 250ms later, `Stop` returns an error wrapping `monoerrors.ErrStopAbandoned`, and the middleware gets no further stop events until the hook returns. A panic in a stop hook is recovered and returned as `monoerrors.ErrModulePanic`.
+
 ## Performance Considerations
 
 - **Request ID**: one context value per handler call

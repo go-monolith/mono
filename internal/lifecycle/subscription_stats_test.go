@@ -277,7 +277,7 @@ func TestStart_RetryAfterFailedSubscriptionSetup(t *testing.T) {
 	if len(stats) != 2 {
 		t.Fatalf("got %d stats after retry, want exactly 2 (no stale duplicates): %+v", len(stats), stats)
 	}
-	if _, ok := impl.beginHandler(); !ok {
+	if _, ok := impl.beginHandler(context.Background()); !ok {
 		t.Fatal("fetch loops must be able to admit handlers after a retried Start")
 	}
 	impl.endHandler()

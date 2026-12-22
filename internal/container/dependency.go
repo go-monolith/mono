@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/go-monolith/mono/internal/boundary"
+	"github.com/go-monolith/mono/internal/eventbus"
 	"github.com/go-monolith/mono/pkg/types"
 )
 
@@ -228,8 +229,33 @@ func (v *dependencyView) GetStreamConsumerService(name string) (types.StreamCons
 	client, err := v.inner.GetStreamConsumerService(name)
 	if err == nil {
 		v.rec.Lookup(v.dependency, name, types.ServiceTypeStreamConsumer)
+		client = &scopedStreamClient{
+			StreamConsumerServiceClient: client,
+			subject:                     types.ServiceSubject(v.dependency, name),
+			rec:                         v.rec,
+		}
 	}
 	return client, err
+}
+
+// scopedStreamClient is the stream consumer client a consumer module gets from
+// a dependency view. PublishMsg accepts a message with a subject of its own,
+// which could name any module's service; that subject is checked as a publish
+// on the module's scoped event bus is.
+type scopedStreamClient struct {
+	types.StreamConsumerServiceClient
+	subject string // the subject of the service looked up
+	rec     *boundary.Recorder
+}
+
+// PublishMsg checks a subject other than the service's own and publishes msg.
+func (c *scopedStreamClient) PublishMsg(ctx context.Context, msg *types.Msg) (types.MsgPubAck, error) {
+	if msg != nil && msg.Subject != "" && msg.Subject != c.subject {
+		if err := eventbus.CheckSend(c.rec, msg.Subject); err != nil {
+			return nil, err
+		}
+	}
+	return c.StreamConsumerServiceClient.PublishMsg(ctx, msg)
 }
 
 // --- read-only introspection: delegated ----------------------------------

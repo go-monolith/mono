@@ -7,6 +7,7 @@ import (
 	stderrors "errors"
 	"fmt"
 	"os"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/go-monolith/mono/internal/lifecycle"
 	"github.com/go-monolith/mono/internal/nats"
 	"github.com/go-monolith/mono/internal/registry"
+	monoerrors "github.com/go-monolith/mono/pkg/errors"
 	"github.com/go-monolith/mono/pkg/types"
 )
 
@@ -261,7 +263,7 @@ func (fw *frameworkApplication) Start(ctx context.Context) error {
 	// pass of the manager's early protection must not run concurrently with
 	// the conversion and write back a consumer's old configuration.
 	fw.natsManager.StopConsumerProtection()
-	err := fw.lifecycleManager.Start(startCtx)
+	err := fw.startLifecycle(startCtx)
 
 	fw.mu.Lock()
 	// A Stop that was called meanwhile has taken the state over.
@@ -290,6 +292,20 @@ func (fw *frameworkApplication) Start(ctx context.Context) error {
 
 	fw.logger.Info("Application started successfully")
 	return nil
+}
+
+// startLifecycle starts the lifecycle and returns a panic that escaped it as an
+// error. The lifecycle recovers the panics of module code itself, and rolls
+// back; this is the last resort that keeps the application from staying in the
+// starting state, where neither Start nor a restart was possible.
+func (fw *frameworkApplication) startLifecycle(ctx context.Context) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			fw.logger.Error("Panic while starting the application", "panic", r, "stack", string(debug.Stack()))
+			err = fmt.Errorf("%w: while starting the application: %v", monoerrors.ErrModulePanic, r)
+		}
+	}()
+	return fw.lifecycleManager.Start(ctx)
 }
 
 // abortedStart finishes a Start during which Stop was called. startErr is

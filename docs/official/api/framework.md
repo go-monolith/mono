@@ -86,6 +86,7 @@ The configured shutdown timeout bounds the whole operation when `ctx` has no dea
 - The `Stop`s that are only called after the context has ended (a module before them used up the time, or `Stop` was given a cancelled context) share one more second, so a `Stop` that ignores its context but finishes quickly still runs to its end, in order. Once that second is used up, each has 250ms.
 - One that has not returned by then is abandoned: it keeps running in its goroutine, the shutdown goes on with the other modules and then NATS, and `Stop` returns an error wrapping `monoerrors.ErrStopAbandoned` that names it. Its eventual return is logged at Warn.
 - The abandoned `Stop` runs on after NATS has stopped, so whatever it still does with the event bus fails. Make `Stop` return when its context ends.
+- The `OnModuleLifecycle` hooks of middleware for `module.stopping` and `module.stopped` are bounded the same way (since v0.2.33). After a hook was abandoned, that middleware's hooks are skipped until it returns.
 
 **Calls that overlap** (since v0.2.17; before, each of them ran, see the [upgrade guide](../guides/upgrading.md#start-and-stop-are-guarded-against-each-other-v0217)):
 

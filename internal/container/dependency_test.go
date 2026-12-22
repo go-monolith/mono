@@ -680,3 +680,60 @@ func TestDependencyViewIgnoredCallsAreLogged(t *testing.T) {
 		t.Fatalf("warnings = %v, want one saying the call was ignored", log.warnings)
 	}
 }
+
+// recordingStreamClient records the messages given to PublishMsg.
+type recordingStreamClient struct {
+	types.StreamConsumerServiceClient
+	msgs []*types.Msg
+}
+
+func (c *recordingStreamClient) PublishMsg(_ context.Context, msg *types.Msg) (types.MsgPubAck, error) {
+	c.msgs = append(c.msgs, msg)
+	return nil, nil
+}
+
+// streamClientContainer hands out client for every stream consumer service.
+type streamClientContainer struct {
+	types.ServiceContainer
+	client types.StreamConsumerServiceClient
+}
+
+func (c streamClientContainer) GetStreamConsumerService(string) (types.StreamConsumerServiceClient, error) {
+	return c.client, nil
+}
+
+// TestDependencyViewStreamPublishSubject: PublishMsg with a subject of the
+// caller's reached the services of any module around the boundaries.
+func TestDependencyViewStreamPublishSubject(t *testing.T) {
+	tests := []struct {
+		subject string
+		foreign bool
+	}{
+		{"", false},
+		{"services.inventory.audit", false},
+		{"services.order.own", false},
+		{"custom.stream.subject", false},
+		{"services.billing.charge", true},
+	}
+	for _, tt := range tests {
+		for _, strict := range []bool{true, false} {
+			rec := boundary.New("order", []string{"inventory"}, nil, strict, &mockLogger{})
+			inner := &recordingStreamClient{}
+			client, err := NewDependencyView(streamClientContainer{client: inner}, "inventory", rec).GetStreamConsumerService("audit")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = client.PublishMsg(context.Background(), &types.Msg{Subject: tt.subject})
+			rejected := strict && tt.foreign
+			if errors.Is(err, monoerrors.ErrModuleBoundaryViolation) != rejected || (err != nil) != rejected {
+				t.Errorf("%q strict %v: error %v, want a violation: %v", tt.subject, strict, err, rejected)
+			}
+			if (len(inner.msgs) == 0) != rejected {
+				t.Errorf("%q strict %v: %d messages published", tt.subject, strict, len(inner.msgs))
+			}
+			if recorded := !strict && tt.foreign; (len(rec.Report().Violations) == 1) != recorded {
+				t.Errorf("%q strict %v: violations %+v", tt.subject, strict, rec.Report().Violations)
+			}
+		}
+	}
+}
