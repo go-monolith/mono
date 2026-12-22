@@ -729,4 +729,21 @@ type StreamConsumerConfig struct {
 	// MaxDeliver deliveries (see DeadLetterConfig). When nil they are only
 	// logged and counted.
 	DeadLetter *DeadLetterConfig `json:"dead_letter,omitempty"`
+
+	// DelayedPublish allows messages to be published to the service with a
+	// delay (helper.WithDelay and helper.WithDeliverAt). It enables
+	// Stream.AllowMsgSchedules, adds the subjects DelayedSubject to the stream
+	// and filters the consumers on it that have no filter on the Subjects of
+	// their registration. Every registration that shares the stream must allow
+	// message schedules.
+	//
+	// NATS cannot switch message schedules off again on an existing stream: to
+	// stop using delayed publishing, set Stream.AllowMsgSchedules instead. An
+	// earlier version of the application, without the setting, cannot write
+	// the stream either and fails to start.
+	//
+	// The stream's limits apply to messages that wait: one that waits longer
+	// than Stream.MaxAge is removed, not delivered. It cannot be combined with
+	// interest retention, and is not supported for event stream consumers.
+	DelayedPublish bool `json:"delayed_publish,omitempty"`
 }

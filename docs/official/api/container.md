@@ -82,6 +82,32 @@ func StreamConsumerService[T any](moduleName, serviceName string) StreamConsumer
 ack, err := contract.OrderPlaced.Publish(ctx, services, event, helper.WithMsgID("order-"+event.OrderID))
 ```
 
+**Delayed messages.** `helper.WithDelay(d)` and `helper.WithDeliverAt(t)` have the message delivered to the service later: a reminder, a payment timeout, the next step of a long process. The server keeps it until then, so it survives a restart, and one instance gets it.
+
+```go
+// Provider: opt in on the registration
+config := mono.StreamConsumerConfig{
+    Stream:         mono.StreamConfig{Name: "reminders", Retention: mono.WorkQueuePolicy},
+    DelayedPublish: true,
+}
+
+// Consumer
+ack, err := contract.SendReminder.Publish(ctx, services, payload, helper.WithDelay(15*time.Minute))
+// Not needed any more:
+err = contract.SendReminder.CancelDelayed(ctx, services, helper.DelayedID(ack))
+if errors.Is(err, monoerrors.ErrDelayedMessageNotFound) {
+    // too late: it was delivered
+}
+```
+
+- **Opt-in:** without `DelayedPublish` on the service, the publish fails with `ErrDelayedPublishNotEnabled`. The setting enables message schedules on the stream, which NATS cannot switch off again. To stop using it, replace it with `Stream.AllowMsgSchedules: true`; a version of the application without either fails at `Start` with `ErrStreamConfigImmutable`, also when you roll back.
+- **When:** never before the time asked for. A message that falls due while no server is running is delivered when one starts, and one whose time has passed at once. The delay is computed from the publisher's clock and compared with the server's.
+- **Retries:** with `WithMsgID` a repeated publish schedules the message once, as long as it is still waiting or the duplicate window has not passed. `helper.DelayedIDForMsgID(id)` gives the id to cancel it without the acknowledgement. After a cancel, the same message ID schedules nothing until the stream's duplicate window has passed.
+- **In the handler** the message has the payload and headers it was published with, except `Nats-Msg-Id`, which the server removes. `types.DelayedID(msg)` tells that it was delayed and returns its id: deduplicate on that. To retry a message the handler already has, use `msg.NakWithDelay` instead.
+- **Stream limits apply while it waits:** a message that waits longer than `Stream.MaxAge` is removed, not delivered. Interest retention is rejected, because such a stream does not keep a message no consumer receives yet. The `DiscardNew` policy is rejected by the server.
+- **Subjects:** a waiting message is stored on `mono.delayed.<module>.<service>.<id>`, which the framework adds to the stream. The consumer is filtered on its registration's `Subjects`, unless it has a filter of its own. On a stream shared by several registrations, all must set `Stream.AllowMsgSchedules` (or `DelayedPublish`), and none may use interest retention or receive these subjects; otherwise `Start` fails. Module boundaries treat these subjects like the service's own.
+- **Stream consumer services only:** an event stream consumer with `DelayedPublish` is rejected. `monotest` has no JetStream, so test delayed publishing with a real application.
+
 See the [Module Boundaries Guide](../guides/module-boundaries.md) for where contracts live and how consumers use them.
 
 ### String-based typed helpers
@@ -316,6 +342,7 @@ The handler acknowledges each message itself, using `Ack()`, `Nak()`, `NakWithDe
 - `Stream` (`mono.StreamConfig`): `Name` is required. `Subjects` default to `services.<module>.<service>` and `services.<module>.<service>.>`; `Retention` defaults to limits and `Storage` to file. The storage type, and whether the retention is work-queue, cannot be changed once the stream exists: see [Changing a Stream's Storage Type or Retention](#changing-a-streams-storage-type-or-retention).
 - `Consumer` (`mono.ConsumerConfig`): `AckPolicy` defaults to explicit, `AckWait` to 30s and `MaxDeliver` to 3.
 - `Fetch` (`mono.FetchConfig{BatchSize, Timeout}`): defaults 10 messages and 5s.
+- `DelayedPublish` (`bool`): allows `helper.WithDelay` and `helper.WithDeliverAt` on publishes to the service. See [Delayed messages](#typed-service-contracts).
 - `DeadLetter` (`*types.DeadLetterConfig`): keeps the messages given up on after `MaxDeliver`; nil by default. See [Dead Letters](#dead-letters).
 
 #### Dead Letters

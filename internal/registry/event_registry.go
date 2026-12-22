@@ -360,6 +360,10 @@ func (r *eventRegistry) RegisterEventStreamConsumer(eventDef types.BaseEventDefi
 	if config.Stream.Name == "" {
 		return fmt.Errorf("stream name cannot be empty")
 	}
+	if config.DelayedPublish {
+		return fmt.Errorf("event stream consumer of %s.%s.%s: DelayedPublish is supported for stream consumer services only: %w",
+			eventDef.ModuleName, eventDef.Name, eventDef.Version, errors.ErrInvalidConfiguration)
+	}
 	r.mu.RLock()
 	jetStreamDisabled := r.jetStreamDisabled
 	r.mu.RUnlock()

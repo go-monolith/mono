@@ -419,7 +419,8 @@ func SendQueueGroupService[T any](ctx context.Context, container types.ServiceLo
 //   - serviceName: Name of the stream consumer service to publish to
 //   - marshalF: Function to marshal the message (e.g., json.Marshal, proto.Marshal)
 //   - msg: Pointer to the message payload to publish
-//   - opts: Optional publish settings, such as WithMsgID for deduplication
+//   - opts: Optional publish settings, such as WithMsgID for deduplication, or
+//     WithDelay and WithDeliverAt to have the message delivered later
 //
 // Returns:
 //   - types.MsgPubAck: JetStream publish acknowledgment with sequence number and stream info
@@ -482,7 +483,9 @@ func PublishStreamConsumerService[T any](ctx context.Context, container types.Se
 
 	// Publish the message to the stream, with headers when an option needs them
 	var ack types.MsgPubAck
-	if msg := options.message(data); msg != nil {
+	if options.delayed {
+		ack, err = options.publishDelayed(ctx, serviceClient, data)
+	} else if msg := options.message(data); msg != nil {
 		ack, err = serviceClient.PublishMsg(ctx, msg)
 	} else {
 		ack, err = serviceClient.Publish(ctx, data)
