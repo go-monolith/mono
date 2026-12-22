@@ -96,7 +96,7 @@ func TestFetchLoops_BackOffOnEmptyFailedBatch(t *testing.T) {
 	loops := map[string]func(lm *lifecycleManager, ctx context.Context, c jetstream.Consumer){
 		"stream consumer": func(lm *lifecycleManager, ctx context.Context, c jetstream.Consumer) {
 			lm.runStreamConsumerLoop(ctx, c, &types.ServiceEntry{Name: "jobs",
-				StreamConsumerConfig: &types.StreamConsumerConfig{Fetch: types.FetchConfig{BatchSize: 1, Timeout: time.Second}}})
+				StreamConsumerConfig: &types.StreamConsumerConfig{Fetch: types.FetchConfig{BatchSize: 1, Timeout: time.Second}}}, &ConsumerRecord{})
 		},
 		"cron": func(lm *lifecycleManager, ctx context.Context, c jetstream.Consumer) {
 			lm.runCronConsumerLoop(ctx, c, &types.ServiceEntry{Name: "tick"})
@@ -105,7 +105,7 @@ func TestFetchLoops_BackOffOnEmptyFailedBatch(t *testing.T) {
 			lm.runEventStreamConsumerLoop(ctx, c, types.EventStreamConsumerEntry{
 				EventDef: types.BaseEventDefinition{ModuleName: "billing", Name: "Paid"},
 				Config:   types.StreamConsumerConfig{Fetch: types.FetchConfig{BatchSize: 1, Timeout: time.Second}},
-			})
+			}, &ConsumerRecord{})
 		},
 	}
 	for name, run := range loops {

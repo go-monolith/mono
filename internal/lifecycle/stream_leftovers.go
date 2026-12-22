@@ -46,9 +46,10 @@ const (
 )
 
 // unmanagedStreamPrefixes are the name prefixes of streams the leftover
-// report never inspects: KV and object store buckets, and cron service
-// streams, which have a report of their own (warnOrphanedCronStreams).
-var unmanagedStreamPrefixes = []string{"KV_", "OBJ_", types.CronStreamNamePrefix}
+// report never inspects: KV and object store buckets, cron service streams,
+// which have a report of their own (warnOrphanedCronStreams), and the
+// framework's dead-letter streams, which belong to no single registration.
+var unmanagedStreamPrefixes = []string{"KV_", "OBJ_", types.CronStreamNamePrefix, types.DeadLetterStreamName, DeadLetterAdvisoryStream}
 
 // LeftoverStore is the part of JetStream the leftover report reads.
 type LeftoverStore interface {

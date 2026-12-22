@@ -363,7 +363,7 @@ func (m *ArchiveModule) handleArchiveOrders(ctx context.Context, reqs []contract
 }
 ```
 
-If any message in a batch fails to decode, the typed handler is not called and the batch returns an error without acknowledging any message, so the batch is redelivered after `AckWait` until `MaxDeliver`. To drop a malformed message with `msg.Term()` instead, register a raw `StreamConsumerHandler` (see the [Service Container API](../api/container.md)).
+A message that fails to decode is left out of the batch and redelivered after `AckWait` until `MaxDeliver`. To take it out at once and keep a copy, set `DeadLetter: &types.DeadLetterConfig{TerminateUndecodable: true}` (see [Dead Letters](../api/container.md#dead-letters)).
 
 **Service Consumer (Publishing)**:
 

@@ -166,8 +166,10 @@ func StreamRegistrations(services []*types.ServiceEntry, events []types.EventStr
 //   - wrapping ErrInvalidConfiguration when two of their subjects overlap
 //     without one covering the other (see CheckStreamSubjects), when one
 //     of them seals a stream that runs message schedules (see
-//     CheckSealedStream), when a stream cannot hold the delayed messages of
-//     one of them (see CheckDelayedPublish), or when two of them get the same consumer durable
+//     CheckSealedStream), when one of them names a stream of the framework
+//     (see CheckReservedStreams), when a stream cannot hold the delayed
+//     messages of one of them (see CheckDelayedPublish), or when two of them
+//     get the same consumer durable
 //     name on the same stream (see CheckStreamConsumers);
 //   - wrapping ErrWorkQueueConsumerConflict when two of them put a consumer
 //     on the same subjects of a work-queue stream (see
@@ -177,6 +179,9 @@ func StreamRegistrations(services []*types.ServiceEntry, events []types.EventStr
 // streams of the plan would listen on overlapping subjects (see
 // CheckStreamsDisjoint).
 func NewStreamPlan(regs []StreamRegistration) (*StreamPlan, error) {
+	if err := CheckReservedStreams(regs); err != nil {
+		return nil, err
+	}
 	if err := CheckStreamRegistrations(regs); err != nil {
 		return nil, err
 	}
@@ -223,6 +228,21 @@ func NewStreamPlan(regs []StreamRegistration) (*StreamPlan, error) {
 		return nil, err
 	}
 	return plan, nil
+}
+
+// CheckReservedStreams returns an error wrapping ErrInvalidConfiguration when a
+// registration names one of the framework's dead-letter streams. Its setup
+// would write the stream with the registration's subjects and settings, and
+// the dead letters of all other consumers would no longer be stored.
+func CheckReservedStreams(regs []StreamRegistration) error {
+	for _, reg := range regs {
+		if reg.Stream.Name == types.DeadLetterStreamName || reg.Stream.Name == DeadLetterAdvisoryStream {
+			return fmt.Errorf("%w: the %s uses stream %s, which belongs to the framework's dead-letter handling; "+
+				"to handle dead letters in a service, give it a stream of its own and set DeadLetter.Subject to its subject",
+				monoerrors.ErrInvalidConfiguration, reg.Owner, reg.Stream.Name)
+		}
+	}
+	return nil
 }
 
 // CheckDelayedPublish returns an error wrapping ErrInvalidConfiguration when a

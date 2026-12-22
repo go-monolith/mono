@@ -199,4 +199,9 @@ type CronServiceConfig struct {
 	// deploy with Deprecated=true to stop the schedule, then remove the
 	// RegisterCronService call in a later release. Set back to false to re-arm.
 	Deprecated bool
+
+	// DeadLetter, when set, keeps the occurrences the handler failed on until
+	// their last delivery (see DeadLetterConfig). When nil they are only
+	// logged and counted.
+	DeadLetter *DeadLetterConfig
 }

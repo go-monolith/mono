@@ -321,6 +321,8 @@ err := helper.RegisterTypedEventStreamConsumer(registry, contract.OrderCreatedV1
 
 A message that fails to unmarshal is left out of the batch: the handler gets the other messages (it is not called when none is left), and the error logged for the batch wraps `helper.ErrUndecodableMessage`. The message itself is neither acknowledged nor terminated, so it stays in the stream and is redelivered after `AckWait`. An event stream consumer has no `MaxDeliver` unless `Consumer.MaxDeliver` sets one; set it to bound how often such a message is redelivered and logged. Up to v0.2.16 one such message made the handler skip its whole batch, so valid messages were redelivered, and given up on, together with it.
 
+To keep messages the consumer gives up on, or to take undecodable ones out at their first delivery, set `config.DeadLetter`: see [Dead Letters](container.md#dead-letters). Set `Consumer.MaxDeliver` with it, because without one the consumer never gives up.
+
 **Raw:**
 
 ```go

@@ -343,6 +343,40 @@ The handler acknowledges each message itself, using `Ack()`, `Nak()`, `NakWithDe
 - `Consumer` (`mono.ConsumerConfig`): `AckPolicy` defaults to explicit, `AckWait` to 30s and `MaxDeliver` to 3.
 - `Fetch` (`mono.FetchConfig{BatchSize, Timeout}`): defaults 10 messages and 5s.
 - `DelayedPublish` (`bool`): allows `helper.WithDelay` and `helper.WithDeliverAt` on publishes to the service. See [Delayed messages](#typed-service-contracts).
+- `DeadLetter` (`*types.DeadLetterConfig`): keeps the messages given up on after `MaxDeliver`; nil by default. See [Dead Letters](#dead-letters).
+
+#### Dead Letters
+
+Once a message has been delivered `MaxDeliver` times without an acknowledgement, the server never delivers it to that consumer again. The framework logs this at `Error` (`Message given up after MaxDeliver deliveries`, with stream, consumer, sequence and a running `total`), and likewise a message the handler terminated (`Message terminated`). With several instances, one of them logs it.
+
+To keep such messages, set `DeadLetter` on a stream consumer service, an event stream consumer or a cron service (`CronServiceConfig.DeadLetter`):
+
+```go
+config := mono.StreamConsumerConfig{
+    Stream:     mono.StreamConfig{Name: "orders", Retention: mono.WorkQueuePolicy},
+    Consumer:   mono.ConsumerConfig{MaxDeliver: 5},
+    DeadLetter: &types.DeadLetterConfig{TerminateUndecodable: true},
+}
+```
+
+| Field | Description |
+|-------|-------------|
+| `Subject` | Where dead letters go. Empty: `mono.dead-letter.<stream>.<consumer>` (`types.DeadLetterSubject`), in the stream `MONO_DEAD_LETTERS`. A subject of your own must be stored by a stream of the application, such as that of a stream consumer service that handles dead letters (`services.<module>.<service>`). While no stream stores it, or only an interest-retention stream that no consumer reads it from, the dead letter is retried and the original stays. One that the consumer receives itself, configured or default, makes `Start` fail with `ErrInvalidConfiguration` |
+| `TerminateUndecodable` | A message a typed handler cannot unmarshal is dead-lettered and terminated at its first delivery, instead of after `MaxDeliver` redeliveries |
+
+A dead letter has the original payload and headers (without the `Nats-*` ones), plus the origin: `Mono-Dead-Letter-Stream`, `-Consumer`, `-Sequence`, `-Deliveries`, `-Subject`, `-Reason` (`max-deliver` or `undecodable`) and `-Msg-Id` (the original `Nats-Msg-Id`, if any).
+
+- **The original** is deleted from a work-queue or interest stream once the dead letter is stored, because it would stay there for good. On an interest stream that waits until every other consumer is done with the message, which includes storing its own dead letter. A limits stream keeps it until its limits remove it.
+- **Restarts and several instances:** the server's advisories are stored in the stream `MONO_DEAD_LETTER_ADVISORIES` for up to 7 days, so a message given up while no instance was running is dead-lettered at the next start, and each one is handled by one instance. A failure, for example because no stream stores `Subject`, is logged and retried.
+- **Too large:** a message that leaves no room for the headers above (maximum payload, or the stream's `MaxMsgSize`) gets a dead letter without payload, marked `Mono-Dead-Letter-Payload-Omitted: true`. Its original is kept, also on a work-queue stream, and one that is undecodable is only terminated on a limits stream.
+- **At least once:** repeating a publish within the dead-letter stream's duplicate window (2 minutes by default) stores nothing. An instance that dies between storing a dead letter and acknowledging the advisory can, after that window, cause a second one.
+- **Removing `DeadLetter`** from a registration removes its two consumers on `MONO_DEAD_LETTER_ADVISORIES` at the next start. Messages given up but not dead-lettered yet are then not dead-lettered.
+- **`MONO_DEAD_LETTERS` has no limits.** Afterwards the framework only raises its replicas to `WithJetStreamDefaultReplicas`, so limits set with `nats stream edit` stay. Any module can read it through JetStream; use your own `Subject` to keep dead letters in a module's own service.
+- **Handling dead letters:** set `Subject` to the subject of a stream consumer service with a stream of its own. A service registered on `MONO_DEAD_LETTERS` makes `Start` fail with `ErrInvalidConfiguration`, because it would replace the stream's subjects. To read the default stream, use `nats stream view MONO_DEAD_LETTERS` or create a consumer on it through `EventBus.EventStream()`.
+- **A dead letter does not prove that the message was not processed.** When the handler of the last delivery finishes after `AckWait`, the server has already given the message up: the late `Ack` returns no error, and the dead letter is stored anyway. Give `AckWait` enough time for a whole batch, and replay dead letters only into an idempotent handler.
+- **Advisories captured by another stream:** a subject belongs to one stream, so a stream of yours on `$JS.EVENT.ADVISORY.>` (an audit stream, for example) makes `Start` fail with `ErrStreamSubjectsOverlap`, naming it. Narrow that stream to leave out `$JS.EVENT.ADVISORY.CONSUMER.MAX_DELIVERIES.>`.
+- **No dead letter** is produced for a message the handler terminates itself, for a consumer without `MaxDeliver` (event stream consumers have none by default), or for a message that a stream limit removed first (logged at `Error`).
+- **External server:** a user with restricted permissions must be allowed to subscribe to `$JS.EVENT.ADVISORY.CONSUMER.>`.
 
 **Replicas and the durable consumer:**
 
@@ -709,6 +743,7 @@ Acknowledgement is owned by the framework: return `nil` to Ack the occurrence, o
 | `TTL` | `time.Duration` | Optional per-occurrence message TTL (≥ 1s) |
 | `Replicas` | `int` | Replicas of the service's stream (schedule and occurrences) and consumer in a cluster. `0` = the framework default (`WithJetStreamDefaultReplicas`, otherwise 1); at most 5. With one replica the schedule lives on one server and stops firing while that server is down; use 3 in a cluster of at least three servers |
 | `Deprecated` | `bool` | When true, purge the schedule on deploy and don't start the consumer (keep the code) |
+| `DeadLetter` | `*types.DeadLetterConfig` | Keep the occurrences that failed on every delivery; see [Dead Letters](#dead-letters) |
 
 **Returns:** `error`, nil on success; non-nil if validation fails (e.g. empty `Schedule`, both `Payload` and `SourceSubject` set, invalid `TimeZone`, `Replicas` outside 0..5, nil handler, `TTL` set below 1s, `SourceSubject` with a wildcard, or equal to `services.<module>.<name>` or to its reserved `.schedule`, `.control` or `.one-shot` sub-subject).
 

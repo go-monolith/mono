@@ -363,6 +363,7 @@ func describeEntry(entry *types.ServiceEntry) *types.ServiceEntry {
 	if entry.CronConfig != nil {
 		config := *entry.CronConfig
 		config.Payload = slices.Clone(config.Payload)
+		config.DeadLetter = clonePointer(config.DeadLetter)
 		described.CronConfig = &config
 	}
 	if entry.Contract != nil {
@@ -373,7 +374,7 @@ func describeEntry(entry *types.ServiceEntry) *types.ServiceEntry {
 }
 
 // cloneStreamConsumerConfig returns config with every slice, map and pointer
-// of its stream and consumer configuration copied, so that nothing in the
+// of its stream, consumer and dead-letter configuration copied, so that nothing in the
 // result is shared with config.
 func cloneStreamConsumerConfig(config types.StreamConsumerConfig) types.StreamConsumerConfig {
 	stream := &config.Stream
@@ -400,6 +401,8 @@ func cloneStreamConsumerConfig(config types.StreamConsumerConfig) types.StreamCo
 	consumer.BackOff = slices.Clone(consumer.BackOff)
 	consumer.FilterSubjects = slices.Clone(consumer.FilterSubjects)
 	consumer.Metadata = maps.Clone(consumer.Metadata)
+
+	config.DeadLetter = clonePointer(config.DeadLetter)
 	return config
 }
 

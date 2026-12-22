@@ -32,10 +32,10 @@ func TestFetchLoop_OfAFailedStartHandlesNothing(t *testing.T) {
 	config := types.StreamConsumerConfig{Fetch: types.FetchConfig{BatchSize: 1, Timeout: time.Second}}
 	loops := map[string]func(*lifecycleManager, context.Context, jetstream.Consumer){
 		"stream consumer": func(lm *lifecycleManager, ctx context.Context, c jetstream.Consumer) {
-			lm.runStreamConsumerLoop(ctx, c, &types.ServiceEntry{Name: "jobs", StreamConsumerConfig: &config, StreamConsumerHandler: handler})
+			lm.runStreamConsumerLoop(ctx, c, &types.ServiceEntry{Name: "jobs", StreamConsumerConfig: &config, StreamConsumerHandler: handler}, &ConsumerRecord{})
 		},
 		"event stream consumer": func(lm *lifecycleManager, ctx context.Context, c jetstream.Consumer) {
-			lm.runEventStreamConsumerLoop(ctx, c, types.EventStreamConsumerEntry{Config: config, Handler: handler})
+			lm.runEventStreamConsumerLoop(ctx, c, types.EventStreamConsumerEntry{Config: config, Handler: handler}, &ConsumerRecord{})
 		},
 	}
 	for name, run := range loops {

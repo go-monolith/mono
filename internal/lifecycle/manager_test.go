@@ -289,6 +289,12 @@ func (m *mockEventBus) Subscribe(subject string, handler types.MsgHandler) (type
 func (m *mockEventBus) QueueSubscribe(subject, queue string, handler types.MsgHandler) (types.Subscription, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.subscriptions == nil { // built without newMockEventBus
+		m.subscriptions = make(map[string][]types.MsgHandler)
+	}
+	if m.queueSubscriptions == nil {
+		m.queueSubscriptions = make(map[string]map[string][]types.MsgHandler)
+	}
 
 	// Check if we should return an error for this subscription
 	if m.queueSubscribeErr != nil {
@@ -1837,7 +1843,7 @@ func TestRunStreamConsumerLoop(t *testing.T) {
 		// Run loop in goroutine
 		done := make(chan struct{})
 		go func() {
-			lm.runStreamConsumerLoop(ctx, consumer, entry)
+			lm.runStreamConsumerLoop(ctx, consumer, entry, &ConsumerRecord{})
 			close(done)
 		}()
 
@@ -1889,7 +1895,7 @@ func TestRunStreamConsumerLoop(t *testing.T) {
 		// Run loop in goroutine
 		done := make(chan struct{})
 		go func() {
-			lm.runStreamConsumerLoop(ctx, consumer, entry)
+			lm.runStreamConsumerLoop(ctx, consumer, entry, &ConsumerRecord{})
 			close(done)
 		}()
 
@@ -1938,7 +1944,7 @@ func TestRunStreamConsumerLoop(t *testing.T) {
 		// Run loop in goroutine
 		done := make(chan struct{})
 		go func() {
-			lm.runStreamConsumerLoop(ctx, consumer, entry)
+			lm.runStreamConsumerLoop(ctx, consumer, entry, &ConsumerRecord{})
 			close(done)
 		}()
 
@@ -1992,7 +1998,7 @@ func TestRunStreamConsumerLoop(t *testing.T) {
 		// Run loop in goroutine
 		done := make(chan struct{})
 		go func() {
-			lm.runStreamConsumerLoop(ctx, consumer, entry)
+			lm.runStreamConsumerLoop(ctx, consumer, entry, &ConsumerRecord{})
 			close(done)
 		}()
 
@@ -2047,7 +2053,7 @@ func TestRunEventStreamConsumerLoop(t *testing.T) {
 		// Run loop in goroutine
 		done := make(chan struct{})
 		go func() {
-			lm.runEventStreamConsumerLoop(ctx, consumer, entry)
+			lm.runEventStreamConsumerLoop(ctx, consumer, entry, &ConsumerRecord{})
 			close(done)
 		}()
 
@@ -2103,7 +2109,7 @@ func TestRunEventStreamConsumerLoop(t *testing.T) {
 		// Run loop in goroutine
 		done := make(chan struct{})
 		go func() {
-			lm.runEventStreamConsumerLoop(ctx, consumer, entry)
+			lm.runEventStreamConsumerLoop(ctx, consumer, entry, &ConsumerRecord{})
 			close(done)
 		}()
 
@@ -2161,7 +2167,7 @@ func TestRunEventStreamConsumerLoop(t *testing.T) {
 		// Run loop in goroutine
 		done := make(chan struct{})
 		go func() {
-			lm.runEventStreamConsumerLoop(ctx, consumer, entry)
+			lm.runEventStreamConsumerLoop(ctx, consumer, entry, &ConsumerRecord{})
 			close(done)
 		}()
 
@@ -2269,7 +2275,7 @@ func TestRunStreamConsumerLoopAdditionalCoverage(t *testing.T) {
 		// Run loop in goroutine
 		done := make(chan struct{})
 		go func() {
-			lm.runStreamConsumerLoop(ctx, consumer, entry)
+			lm.runStreamConsumerLoop(ctx, consumer, entry, &ConsumerRecord{})
 			close(done)
 		}()
 
@@ -2321,7 +2327,7 @@ func TestRunStreamConsumerLoopAdditionalCoverage(t *testing.T) {
 		// Run loop in goroutine
 		done := make(chan struct{})
 		go func() {
-			lm.runStreamConsumerLoop(ctx, consumer, entry)
+			lm.runStreamConsumerLoop(ctx, consumer, entry, &ConsumerRecord{})
 			close(done)
 		}()
 
@@ -2367,7 +2373,7 @@ func TestRunStreamConsumerLoopAdditionalCoverage(t *testing.T) {
 		// Run loop in goroutine
 		done := make(chan struct{})
 		go func() {
-			lm.runStreamConsumerLoop(ctx, consumer, entry)
+			lm.runStreamConsumerLoop(ctx, consumer, entry, &ConsumerRecord{})
 			close(done)
 		}()
 
@@ -2426,7 +2432,7 @@ func TestRunEventStreamConsumerLoopAdditionalCoverage(t *testing.T) {
 		// Run loop in goroutine
 		done := make(chan struct{})
 		go func() {
-			lm.runEventStreamConsumerLoop(ctx, consumer, entry)
+			lm.runEventStreamConsumerLoop(ctx, consumer, entry, &ConsumerRecord{})
 			close(done)
 		}()
 
@@ -2482,7 +2488,7 @@ func TestRunEventStreamConsumerLoopAdditionalCoverage(t *testing.T) {
 		// Run loop in goroutine
 		done := make(chan struct{})
 		go func() {
-			lm.runEventStreamConsumerLoop(ctx, consumer, entry)
+			lm.runEventStreamConsumerLoop(ctx, consumer, entry, &ConsumerRecord{})
 			close(done)
 		}()
 
@@ -2532,7 +2538,7 @@ func TestRunEventStreamConsumerLoopAdditionalCoverage(t *testing.T) {
 		// Run loop in goroutine
 		done := make(chan struct{})
 		go func() {
-			lm.runEventStreamConsumerLoop(ctx, consumer, entry)
+			lm.runEventStreamConsumerLoop(ctx, consumer, entry, &ConsumerRecord{})
 			close(done)
 		}()
 

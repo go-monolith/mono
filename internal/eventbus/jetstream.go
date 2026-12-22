@@ -237,6 +237,26 @@ func (j *NatsJetStream) StreamNamesBySubject(ctx context.Context, subject string
 	return names, nil
 }
 
+// RaiseStreamReplicas raises the replicas of an existing stream and leaves the
+// rest of its configuration as the server holds it. It reports whether it
+// changed anything: a stream that has as many already is left alone. Like
+// StreamNames it is a concrete method, detected through an optional interface.
+func (j *NatsJetStream) RaiseStreamReplicas(ctx context.Context, streamName string, replicas int) (bool, error) {
+	stream, err := j.js.Stream(ctx, streamName)
+	if err != nil {
+		return false, fmt.Errorf("failed to get stream %s: %w", streamName, err)
+	}
+	cfg := stream.CachedInfo().Config
+	if cfg.Replicas >= replicas {
+		return false, nil
+	}
+	cfg.Replicas = replicas
+	if _, err := j.js.UpdateStream(ctx, cfg); err != nil {
+		return false, fmt.Errorf("failed to raise the replicas of stream %s to %d: %w", streamName, replicas, err)
+	}
+	return true, nil
+}
+
 // StreamMetadata returns the metadata of the named stream, or nil when the
 // stream does not exist yet. Like ConsumerNames, it is a concrete method used
 // by the lifecycle manager's legacy durable migration.
