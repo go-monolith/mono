@@ -425,6 +425,11 @@ func (s *PlannedStream) subjectOwner(subject string) string {
 // streams listen on a subject (SubjectHolderStore), when the lookup fails,
 // and when no other stream holds the subjects any more.
 func (p *StreamPlan) ExplainSubjectsOverlap(ctx context.Context, es types.EventStream, cfg types.StreamConfig, owner string, writeErr error) error {
+	return p.explainSubjectsOverlap(ctx, es, cfg, owner, subjectsOverlapHelp, writeErr)
+}
+
+// explainSubjectsOverlap is ExplainSubjectsOverlap with help as the way out.
+func (p *StreamPlan) explainSubjectsOverlap(ctx context.Context, es types.EventStream, cfg types.StreamConfig, owner, help string, writeErr error) error {
 	store, ok := es.(SubjectHolderStore)
 	if !ok || !IsStreamSubjectsOverlap(writeErr) {
 		return writeErr
@@ -461,7 +466,7 @@ func (p *StreamPlan) ExplainSubjectsOverlap(ctx context.Context, es types.EventS
 			name, p.streamOrigin(ctx, es, name), strings.Join(held[name], ", ")))
 	}
 	return fmt.Errorf("%w: stream %s of the %s cannot listen on its subjects, because %s; %s: %w",
-		monoerrors.ErrStreamSubjectsOverlap, cfg.Name, owner, strings.Join(described, ", and "), subjectsOverlapHelp, writeErr)
+		monoerrors.ErrStreamSubjectsOverlap, cfg.Name, owner, strings.Join(described, ", and "), help, writeErr)
 }
 
 // streamOrigin says what an existing stream listens on and what created it,

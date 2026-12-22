@@ -270,6 +270,9 @@ var semVerRegexp = regexp.MustCompile(`^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)
 // expired). Zero (the default) disables it. Applications that export metrics
 // should call SubscriptionStats themselves instead.
 //
+// The stats of every pull consumer (StreamConsumerStats) are logged as well, at
+// the cost of one JetStream request per consumer and interval.
+//
 // Example:
 //
 //	mono.NewMonoApplication(mono.WithSubscriptionStatsLogInterval(30*time.Second))
@@ -528,6 +531,59 @@ func WithJetStreamStorageDir(dir string) MonoFrameworkOption {
 		}
 		cfg.NATSOptions.JetStreamEnabled = true
 		cfg.NATSOptions.JetStreamDir = dir
+		return nil
+	}
+}
+
+// WithJetStreamSyncInterval sets how often the embedded server syncs JetStream
+// data to disk, at least types.MinJetStreamSyncInterval (100ms). The default is
+// nats-server's 2 minutes.
+//
+// JetStream acknowledges a publish once the data is handed to the operating
+// system. It survives a crash of the application, but until the next sync a
+// power loss or a kernel crash can lose it. The interval bounds that window; it
+// adds next to nothing to a publish. It matters most for a stream with one
+// replica, since with three the other servers hold a copy.
+//
+// It requires JetStream and overrides sync_interval of a NATS config file. The
+// last of WithJetStreamSyncInterval and WithJetStreamSyncAlways counts.
+//
+// Example:
+//
+//	mono.NewMonoApplication(
+//	    mono.WithJetStreamStorageDir("./data/jetstream"),
+//	    mono.WithJetStreamSyncInterval(10*time.Second),
+//	)
+func WithJetStreamSyncInterval(d time.Duration) MonoFrameworkOption {
+	return func(cfg *types.MonoFrameworkConfig) error {
+		if d < types.MinJetStreamSyncInterval {
+			return errors.WrapInvalidConfiguration(0, "WithJetStreamSyncInterval", d,
+				fmt.Sprintf("sync interval must be at least %v; use WithJetStreamSyncAlways to sync every write", types.MinJetStreamSyncInterval))
+		}
+		cfg.NATSOptions.JetStreamSyncInterval = d
+		cfg.NATSOptions.JetStreamSyncAlways = false
+		return nil
+	}
+}
+
+// WithJetStreamSyncAlways makes the embedded server sync JetStream data to disk
+// before it acknowledges a publish, so that an acknowledged message survives a
+// power loss. Every publish then waits for the disk: expect about a tenth of
+// the throughput of a single publisher, more or less depending on the disk. See
+// WithJetStreamSyncInterval, which bounds the loss at a much lower cost.
+//
+// It requires JetStream and overrides sync_interval of a NATS config file.
+//
+// Example:
+//
+//	mono.NewMonoApplication(
+//	    mono.WithJetStreamStorageDir("./data/jetstream"),
+//	    mono.WithJetStreamSyncAlways(),
+//	)
+func WithJetStreamSyncAlways() MonoFrameworkOption {
+	return func(cfg *types.MonoFrameworkConfig) error {
+		cfg.NATSOptions.JetStreamSyncAlways = true
+		cfg.NATSOptions.JetStreamSyncInterval = 0
 		return nil
 	}
 }

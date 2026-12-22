@@ -28,7 +28,7 @@ The main entry point for creating and managing the framework instance.
 - **Creation**: `NewMonoApplication(opts ...MonoFrameworkOption)`
 - **Registration**: `Register(module)`, `RegisterPlugin(plugin, alias)`
 - **Lifecycle**: `Start(ctx context.Context)`, `Stop(ctx context.Context)`
-- **Inspection**: `Modules()`, `Plugin(alias)`, `Health(ctx)`, `Services(moduleName)`, `EventBus(moduleName)`, `SubscriptionStats()`, `ModuleBoundaries()`, `Logger()`
+- **Inspection**: `Modules()`, `Plugin(alias)`, `Health(ctx)`, `Services(moduleName)`, `EventBus(moduleName)`, `SubscriptionStats()`, `StreamConsumerStats(ctx)`, `StreamHealth(ctx)`, `ModuleBoundaries()`, `Logger()`
 
 See [Framework API](framework.md) for detailed documentation.
 

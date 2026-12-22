@@ -299,6 +299,11 @@ func TestIntegration_DelayedPublish_StrictBoundaries(t *testing.T) {
 	if err := fw.EventBus("stranger").Publish(subject, nil); !errors.Is(err, monoerrors.ErrModuleBoundaryViolation) {
 		t.Errorf("publish to an undeclared module's delayed subject: %v", err)
 	}
+	for _, pattern := range []string{subject, "mono.>", "mono.*.>", "mono.*.reminders.send.*", "mono.delayed.>"} {
+		if _, err := fw.EventBus("stranger").Subscribe(pattern, func(context.Context, *mono.Msg) {}); !errors.Is(err, monoerrors.ErrModuleBoundaryViolation) {
+			t.Errorf("subscribe to %s by another module: %v", pattern, err)
+		}
+	}
 	if err := fw.EventBus("consumer").Publish(subject, nil); err != nil {
 		t.Errorf("publish to a dependency's delayed subject: %v", err)
 	}

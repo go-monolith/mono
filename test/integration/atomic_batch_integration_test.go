@@ -186,3 +186,29 @@ func TestIntegration_AtomicBatch_RegistrationsMustAgree(t *testing.T) {
 		t.Errorf("Start: %v, want ErrInvalidConfiguration", err)
 	}
 }
+
+// The server's limit of batches in progress is reported the same for a batch
+// of one message and of several, as one that can be published again.
+func TestIntegration_AtomicBatch_TooManyInProgress(t *testing.T) {
+	fw := startBatchApp(t)
+	bus := fw.EventBus("orders")
+	for i := range 50 { // batches that are never committed
+		if err := bus.PublishMsg(&types.Msg{Subject: "services.orders.place", Header: types.Header{
+			types.HeaderNatsBatchID: {fmt.Sprint("open-", i)}, types.HeaderNatsBatchSequence: {"1"},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, size := range []int{1, 2} {
+		items := make([]helper.BatchItem, size)
+		for i := range items {
+			items[i] = helper.BatchService(batchPlace, undecodableOrder{ID: i})
+		}
+		if _, err := helper.PublishBatch(context.Background(), bus, items...); !errors.Is(err, monoerrors.ErrBatchIncomplete) {
+			t.Errorf("batch of %d: %v, want ErrBatchIncomplete", size, err)
+		}
+	}
+	if got := streamMsgs(t, fw, "ORDERS"); got != 0 {
+		t.Errorf("%d messages stored", got)
+	}
+}

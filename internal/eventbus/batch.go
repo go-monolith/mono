@@ -28,6 +28,9 @@ var batchErrors = map[jetstream.ErrorCode]error{
 	10176: monoerrors.ErrBatchIncomplete,
 	10199: monoerrors.ErrBatchTooLarge,
 	10201: monoerrors.ErrBatchDuplicate,
+	// Too many batches in progress. Only the first message of a batch is told
+	// so; a batch of several then misses it and is incomplete.
+	10210: monoerrors.ErrBatchIncomplete,
 }
 
 // batchPubAck is the server's acknowledgement of a batch.
