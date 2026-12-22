@@ -57,6 +57,11 @@ type StreamRegistration struct {
 	// FilterSubjects. It is empty when CallerFilter is false.
 	Filters []string
 
+	// Delayed is the pattern of the subjects that hold the registration's
+	// delayed messages until they are due (types.DelayedSubject); empty
+	// without StreamConsumerConfig.DelayedPublish.
+	Delayed string
+
 	// Event reports whether the registration is an event stream consumer
 	// rather than a stream consumer service.
 	Event bool
@@ -71,8 +76,10 @@ type PlannedStream struct {
 	// subjects another one covers.
 	Subjects []string
 
-	// Shared reports whether the registrations listen on different
-	// subjects, so that each consumer needs a filter on its own.
+	// Shared reports whether the stream stores messages that not every
+	// registration listens on, so that each consumer needs a filter on its
+	// own: the registrations have different subjects, or one of them has
+	// delayed messages, which no consumer may receive before they are due.
 	Shared bool
 
 	// Consumers holds the durable consumer names of the registrations.
@@ -123,7 +130,12 @@ func StreamRegistrations(services []*types.ServiceEntry, events []types.EventStr
 		if entry == nil || entry.Type != types.ServiceTypeStreamConsumer || entry.StreamConsumerConfig == nil {
 			continue
 		}
+		delayed := ""
+		if entry.StreamConsumerConfig.DelayedPublish {
+			delayed = types.DelayedSubject(entry.ModuleName, entry.Name, "*")
+		}
 		regs = append(regs, StreamRegistration{
+			Delayed:      delayed,
 			Owner:        StreamConsumerServiceOwner(entry),
 			Stream:       entry.StreamConsumerConfig.Stream,
 			Consumer:     StreamConsumerServiceDurable(entry),
@@ -154,7 +166,8 @@ func StreamRegistrations(services []*types.ServiceEntry, events []types.EventStr
 //   - wrapping ErrInvalidConfiguration when two of their subjects overlap
 //     without one covering the other (see CheckStreamSubjects), when one
 //     of them seals a stream that runs message schedules (see
-//     CheckSealedStream), or when two of them get the same consumer durable
+//     CheckSealedStream), when a stream cannot hold the delayed messages of
+//     one of them (see CheckDelayedPublish), or when two of them get the same consumer durable
 //     name on the same stream (see CheckStreamConsumers);
 //   - wrapping ErrWorkQueueConsumerConflict when two of them put a consumer
 //     on the same subjects of a work-queue stream (see
@@ -193,8 +206,15 @@ func NewStreamPlan(regs []StreamRegistration) (*StreamPlan, error) {
 			if !slices.Equal(first, sortedSubjects(reg.Stream.Subjects)) {
 				stream.Shared = true
 			}
+			if reg.Delayed != "" {
+				all = append(all, reg.Delayed)
+				stream.Shared = true
+			}
 		}
 		stream.Subjects = MinimiseSubjects(all)
+	}
+	if err := plan.CheckDelayedPublish(); err != nil {
+		return nil, err
 	}
 	if err := plan.CheckStreamsDisjoint(); err != nil {
 		return nil, err
@@ -203,6 +223,40 @@ func NewStreamPlan(regs []StreamRegistration) (*StreamPlan, error) {
 		return nil, err
 	}
 	return plan, nil
+}
+
+// CheckDelayedPublish returns an error wrapping ErrInvalidConfiguration when a
+// registration with DelayedPublish shares its stream with a registration that
+//
+//   - gives it interest retention: the server acknowledges a message on such a
+//     stream without storing it when no consumer receives its subject, and none
+//     receives a delayed message before it is due, so it would be lost;
+//   - has a consumer that receives the delayed subjects, and with them each
+//     message at once.
+func (p *StreamPlan) CheckDelayedPublish() error {
+	for _, name := range p.StreamNames() {
+		planned := p.Stream(name)
+		for _, reg := range planned.Registrations {
+			if reg.Delayed == "" {
+				continue
+			}
+			for _, other := range planned.Registrations {
+				if other.Stream.Retention == types.InterestPolicy {
+					return fmt.Errorf("%w: the %s has DelayedPublish, but the %s gives its stream %s interest retention, "+
+						"and an interest stream does not keep a delayed message; use limits or work-queue retention",
+						monoerrors.ErrInvalidConfiguration, reg.Owner, other.Owner, name)
+				}
+				for _, filter := range p.EffectiveFilters(other) {
+					if SubjectsCollide(filter, reg.Delayed) {
+						return fmt.Errorf("%w: the %s keeps its delayed messages on %q in stream %s, but the consumer of the %s receives %q "+
+							"and would get them before they are due; give it narrower subjects or a narrower filter",
+							monoerrors.ErrInvalidConfiguration, reg.Owner, reg.Delayed, name, other.Owner, filter)
+					}
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // callerFilters returns the subject filters a consumer configuration carries.
@@ -277,8 +331,8 @@ func (p *StreamPlan) Marker(stream, own string) string {
 
 // FilterConsumer returns cfg with a filter on own, the subjects of the
 // registration, when its stream is shared with registrations that listen on
-// other subjects: the stream then stores their messages too, and without a
-// filter the consumer would hand them to the wrong handler.
+// other subjects, or holds delayed messages: the stream then stores those too,
+// and without a filter the consumer would hand them to the handler.
 //
 // cfg is returned unchanged when the registrations of the stream all listen
 // on the same subjects (a consumer that never had a filter is then sent

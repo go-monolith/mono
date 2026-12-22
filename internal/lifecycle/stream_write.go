@@ -396,6 +396,9 @@ func (p *StreamPlan) CheckStreamsDisjoint() error {
 // subject.
 func (s *PlannedStream) subjectOwner(subject string) string {
 	for _, reg := range s.Registrations {
+		if reg.Delayed == subject {
+			return reg.Owner
+		}
 		for _, own := range reg.Stream.Subjects {
 			if own == subject {
 				return reg.Owner
