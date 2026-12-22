@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
 	"net"
@@ -18,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	monoerrors "github.com/go-monolith/mono/pkg/errors"
 	"github.com/go-monolith/mono/pkg/types"
 	"github.com/nats-io/nats.go"
 )
@@ -1874,6 +1876,35 @@ func TestNATSManager_ConfigFileWithJetStream(t *testing.T) {
 		}
 	})
 
+	for name, tc := range map[string]struct {
+		file     string // sync_interval of the file; empty: none
+		opts     []NATSOption
+		interval time.Duration
+		always   bool
+	}{
+		"default":                         {interval: 2 * time.Minute},
+		"interval option":                 {opts: []NATSOption{WithJetStreamSyncInterval(time.Second)}, interval: time.Second},
+		"always option":                   {opts: []NATSOption{WithJetStreamSyncAlways()}, interval: 2 * time.Minute, always: true},
+		"the file's interval":             {file: "10s", interval: 10 * time.Second},
+		"interval option over the file":   {file: "10s", opts: []NATSOption{WithJetStreamSyncInterval(time.Second)}, interval: time.Second},
+		"interval option over always":     {file: "always", opts: []NATSOption{WithJetStreamSyncInterval(time.Second)}, interval: time.Second},
+		"always option over the file":     {file: "10s", opts: []NATSOption{WithJetStreamSyncAlways()}, interval: 10 * time.Second, always: true},
+		"the last option counts":          {opts: []NATSOption{WithJetStreamSyncAlways(), WithJetStreamSyncInterval(time.Second)}, interval: time.Second},
+		"the last option counts (always)": {opts: []NATSOption{WithJetStreamSyncInterval(time.Second), WithJetStreamSyncAlways()}, interval: 2 * time.Minute, always: true},
+	} {
+		t.Run("sync: "+name, func(t *testing.T) {
+			logger := newMockLogger()
+			file := fmt.Sprintf("jetstream: {\n    store_dir: %q\n", t.TempDir())
+			if tc.file != "" {
+				file += fmt.Sprintf("    sync_interval: %q\n", tc.file)
+			}
+			m := start(t, logger, file+"}\n", tc.opts...)
+			if cfg := m.server.JetStreamConfig(); cfg == nil || cfg.SyncInterval != tc.interval || cfg.SyncAlways != tc.always {
+				t.Errorf("JetStream config = %+v, want interval %v, always %v", cfg, tc.interval, tc.always)
+			}
+		})
+	}
+
 	t.Run("a file without jetstream leaves it off", func(t *testing.T) {
 		m := start(t, newMockLogger(), "max_payload: 2MB\n")
 		if m.ServerInfo().JetStreamEnabled || m.server.JetStreamEnabled() {
@@ -2225,5 +2256,19 @@ func TestNATSManager_AutoTLS_RequiresInProcessConn(t *testing.T) {
 		WithAutoTLS(autoTLSTestConfig(t)),
 	); err != nil {
 		t.Errorf("NewNATSManager() with UseInProcessConn error = %v, want nil", err)
+	}
+}
+
+// A sync setting without JetStream would be ignored silently.
+func TestNATSManager_SyncRequiresJetStream(t *testing.T) {
+	for _, opt := range []NATSOption{WithJetStreamSyncAlways(), WithJetStreamSyncInterval(time.Second)} {
+		m, err := NewNATSManager(newMockLogger(), WithDontListen(), WithInProcessConn(), opt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Start(context.Background()); !errors.Is(err, monoerrors.ErrInvalidConfiguration) {
+			t.Errorf("Start: %v, want ErrInvalidConfiguration", err)
+			_ = m.Stop(context.Background())
+		}
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	monoerrors "github.com/go-monolith/mono/pkg/errors"
 	"github.com/go-monolith/mono/pkg/types"
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
@@ -278,6 +279,16 @@ func (m *natsManager) Start(ctx context.Context) error {
 		if m.config.JetStreamDomain != "" {
 			opts.JetStreamDomain = m.config.JetStreamDomain
 		}
+		// The option replaces what the file says, "always" included.
+		if m.config.SyncAlways {
+			opts.SyncAlways = true
+		} else if m.config.SyncInterval != 0 {
+			opts.SyncAlways = false
+			opts.SyncInterval = m.config.SyncInterval
+		}
+	} else if m.config.SyncAlways || m.config.SyncInterval != 0 {
+		return fmt.Errorf("%w: a JetStream sync setting (WithJetStreamSyncInterval, WithJetStreamSyncAlways) requires JetStream: "+
+			"enable it with WithJetStreamStorageDir or a jetstream{} block of the NATS config file", monoerrors.ErrInvalidConfiguration)
 	}
 
 	// Configure clustering if enabled. The programmatic values are merged
@@ -500,7 +511,7 @@ func (m *natsManager) Start(ctx context.Context) error {
 			return fmt.Errorf("failed to create JetStream client: %w", err)
 		}
 		m.js = js
-		m.logger.Info("JetStream enabled", "storage_dir", m.config.StorageDir)
+		m.logger.Info("JetStream enabled", append([]any{"storage_dir", m.config.StorageDir}, syncFields(ns)...)...)
 
 		// Before any application code runs: the server has just recovered
 		// its consumers, and since v2.14.10 a non-durable one is deleted
@@ -887,4 +898,17 @@ func AwaitServerReady(ns *server.Server, fatal *FatalCapture, started <-chan str
 			return fmt.Errorf("NATS server failed to start: %s", RedactURLText(fatal.Last()))
 		}
 	}
+}
+
+// syncFields returns the log fields with the JetStream sync setting the server
+// ended up with.
+func syncFields(ns *server.Server) []any {
+	cfg := ns.JetStreamConfig()
+	switch {
+	case cfg == nil:
+		return nil
+	case cfg.SyncAlways:
+		return []any{"sync", "always"}
+	}
+	return []any{"sync", cfg.SyncInterval.String()}
 }

@@ -33,21 +33,23 @@ func TestWithNATSExternalServer(t *testing.T) {
 func TestNewMonoApplication_ExternalServerRejectsEmbeddedOptions(t *testing.T) {
 	ext := mono.WithNATSExternalServer(types.ExternalNATSConfig{URLs: []string{"tls://127.0.0.1:1"}})
 	for name, opt := range map[string]mono.MonoFrameworkOption{
-		"WithNATSHost":            mono.WithNATSHost("127.0.0.1"),
-		"WithNATSPort":            mono.WithNATSPort(4222),
-		"WithNATSDontListen":      mono.WithNATSDontListen(),
-		"WithNATSInProcessConn":   mono.WithNATSInProcessConn(),
-		"WithNATSConfigFile":      mono.WithNATSConfigFile("/etc/nats.conf"),
-		"WithNATSLogging":         mono.WithNATSLogging(true, false, false),
-		"WithNATSMaxPayload":      mono.WithNATSMaxPayload(2048),
-		"WithNATSClustering":      mono.WithNATSClustering("c", "127.0.0.1", 6222, nil),
-		"WithNATSServerName":      mono.WithNATSServerName("n1"),
-		"WithNATSClusterAuth":     mono.WithNATSClusterAuth("u", "p"),
-		"WithNATSClusterTLS":      mono.WithNATSClusterTLS("c", "k", "ca"),
-		"WithNATSSystemAccount":   mono.WithNATSSystemAccount("u", "p"),
-		"WithNATSClientTLS":       mono.WithNATSClientTLS(types.ClientTLSConfig{CertFile: "c", KeyFile: "k"}),
-		"WithJetStreamStorageDir": mono.WithJetStreamStorageDir("/data"),
-		"WithJetStreamDomain":     mono.WithJetStreamDomain("hub"),
+		"WithNATSHost":              mono.WithNATSHost("127.0.0.1"),
+		"WithNATSPort":              mono.WithNATSPort(4222),
+		"WithNATSDontListen":        mono.WithNATSDontListen(),
+		"WithNATSInProcessConn":     mono.WithNATSInProcessConn(),
+		"WithNATSConfigFile":        mono.WithNATSConfigFile("/etc/nats.conf"),
+		"WithNATSLogging":           mono.WithNATSLogging(true, false, false),
+		"WithNATSMaxPayload":        mono.WithNATSMaxPayload(2048),
+		"WithNATSClustering":        mono.WithNATSClustering("c", "127.0.0.1", 6222, nil),
+		"WithNATSServerName":        mono.WithNATSServerName("n1"),
+		"WithNATSClusterAuth":       mono.WithNATSClusterAuth("u", "p"),
+		"WithNATSClusterTLS":        mono.WithNATSClusterTLS("c", "k", "ca"),
+		"WithNATSSystemAccount":     mono.WithNATSSystemAccount("u", "p"),
+		"WithNATSClientTLS":         mono.WithNATSClientTLS(types.ClientTLSConfig{CertFile: "c", KeyFile: "k"}),
+		"WithJetStreamStorageDir":   mono.WithJetStreamStorageDir("/data"),
+		"WithJetStreamDomain":       mono.WithJetStreamDomain("hub"),
+		"WithJetStreamSyncInterval": mono.WithJetStreamSyncInterval(time.Second),
+		"WithJetStreamSyncAlways":   mono.WithJetStreamSyncAlways(),
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := mono.NewMonoApplication(ext, opt)

@@ -49,6 +49,7 @@ func validateExternalConfig(cfg *NATSConfig) error {
 		{cfg.MaxPayloadSet, "max payload"},
 		{cfg.JetStreamEnabled, "JetStream storage"},
 		{cfg.JetStreamDomain != "", "JetStream domain"},
+		{cfg.SyncInterval != 0 || cfg.SyncAlways, "JetStream sync"},
 		{cfg.ClusterEnabled, "clustering"},
 		{cfg.ServerName != "", "server name"},
 		{cfg.ClusterUsername != "" || cfg.ClusterPassword != "", "cluster auth"},

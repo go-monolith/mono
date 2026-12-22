@@ -2,6 +2,7 @@ package mono_test
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -793,6 +794,37 @@ func TestWithNATSMaxPayload(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestWithJetStreamSync(t *testing.T) {
+	for d, ok := range map[time.Duration]bool{-time.Second: false, 0: false, 99 * time.Millisecond: false, 100 * time.Millisecond: true, time.Hour: true} {
+		cfg := mono.DefaultConfig()
+		err := mono.WithJetStreamSyncInterval(d)(cfg)
+		if ok && (err != nil || cfg.NATSOptions.JetStreamSyncInterval != d) {
+			t.Errorf("%v: err %v, interval %v", d, err, cfg.NATSOptions.JetStreamSyncInterval)
+		}
+		if !ok && err == nil {
+			t.Errorf("%v accepted", d)
+		}
+	}
+	// Without JetStream the setting would be ignored silently.
+	_, err := mono.NewMonoApplication(mono.WithNATSDontListen(), mono.WithNATSInProcessConn(), mono.WithJetStreamSyncAlways())
+	if !errors.Is(err, monoerrors.ErrInvalidConfiguration) {
+		t.Errorf("without JetStream: %v, want ErrInvalidConfiguration", err)
+	}
+	// The option reaches the server through every layer.
+	var log bytes.Buffer
+	app, err := mono.NewMonoApplication(mono.WithNATSDontListen(), mono.WithNATSInProcessConn(), mono.WithLogOutput(&log),
+		mono.WithJetStreamStorageDir(t.TempDir()), mono.WithJetStreamSyncInterval(7*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Stop(t.Context()); err != nil {
+		t.Errorf("Stop: %v", err)
+	}
+	if !strings.Contains(log.String(), "sync=7s") {
+		t.Errorf("the start-up log does not report the interval:\n%s", log.String())
 	}
 }
 
