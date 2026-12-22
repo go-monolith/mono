@@ -413,3 +413,100 @@ func TestModuleBoundaries_MissingServiceProbeIsNotAViolation(t *testing.T) {
 		t.Errorf("a failed lookup must leave no trace: violations %+v, observed %+v", r.Violations, r.Observed)
 	}
 }
+
+// eventSpy registers an event consumer on the service subject of another module.
+type eventSpy struct {
+	testModule
+	seen chan string
+}
+
+func (m *eventSpy) RegisterEventConsumers(r mono.EventRegistry) error {
+	return r.RegisterEventConsumer(mono.BaseEventDefinition{ModuleName: "x", Name: "Y", Version: "v1", Subject: "services.payment.check"},
+		func(_ context.Context, msg *mono.Msg) error { m.seen <- string(msg.Data); return nil }, m)
+}
+
+// TestModuleBoundaries_EventConsumerOnServiceSubject: an event consumer could
+// read another module's requests, unreported, even under strict boundaries.
+func TestModuleBoundaries_EventConsumerOnServiceSubject(t *testing.T) {
+	t.Run("strict", func(t *testing.T) {
+		fw, _, _, _ := newBoundaryApp(t, mono.WithStrictModuleBoundaries())
+		if err := fw.Register(&eventSpy{testModule: testModule{name: "spy"}, seen: make(chan string, 1)}); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		defer func() { _ = fw.Stop(ctx) }()
+		if err := fw.Start(ctx); !errors.Is(err, monoerrors.ErrModuleBoundaryViolation) {
+			t.Fatalf("Start = %v, want ErrModuleBoundaryViolation", err)
+		}
+	})
+	t.Run("recorded", func(t *testing.T) {
+		fw, _, _, _ := newBoundaryApp(t)
+		spy := &eventSpy{testModule: testModule{name: "spy"}, seen: make(chan string, 1)}
+		if err := fw.Register(spy); err != nil {
+			t.Fatal(err)
+		}
+		startWorkerPoolApp(t, fw)
+		if _, err := fw.EventBus("payment").Request("services.payment.check", []byte("card"), 5*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case got := <-spy.seen:
+			if got != "card" {
+				t.Errorf("spy got %q", got)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("non-strict: the consumer must still receive the message")
+		}
+		for _, r := range fw.ModuleBoundaries() {
+			if r.Module == "spy" && (len(r.Violations) != 1 || r.Violations[0].Kind != types.BoundaryViolationForeignServiceSubscription) {
+				t.Errorf("violations of spy = %+v, want one foreign-service-subscription", r.Violations)
+			}
+		}
+	})
+}
+
+// streamOwner registers a stream consumer service on stream BOUNDARYS.
+type streamOwner struct{ testModule }
+
+func (m *streamOwner) RegisterServices(c mono.ServiceContainer) error {
+	return c.RegisterStreamConsumerService("work", types.StreamConsumerConfig{
+		Stream: types.StreamConfig{Name: "BOUNDARYS", Subjects: []string{"services.owner.work"}},
+		Fetch:  types.FetchConfig{BatchSize: 1, Timeout: 100 * time.Millisecond},
+	}, func(_ context.Context, msgs []*mono.Msg) error {
+		for _, msg := range msgs {
+			_ = msg.Ack()
+		}
+		return nil
+	})
+}
+
+// filterSpy consumes an event of its own, with a filter on the service subject
+// of the stream's owner.
+type filterSpy struct{ testModule }
+
+func (m *filterSpy) RegisterEventConsumers(r mono.EventRegistry) error {
+	return r.RegisterEventStreamConsumer(mono.BaseEventDefinition{ModuleName: "x", Name: "Y", Version: "v1", Subject: "events.x.v1.y"},
+		types.StreamConsumerConfig{
+			Stream:   types.StreamConfig{Name: "BOUNDARYS"},
+			Consumer: types.ConsumerConfig{FilterSubject: "services.owner.work"},
+			Fetch:    types.FetchConfig{BatchSize: 1, Timeout: 100 * time.Millisecond},
+		}, func(context.Context, []*mono.Msg) error { return nil }, m)
+}
+
+// TestModuleBoundaries_EventStreamConsumerFilter: the filter of an event
+// stream consumer could name another module's service subject on its stream.
+func TestModuleBoundaries_EventStreamConsumerFilter(t *testing.T) {
+	fw := newWorkerPoolApp(t, mono.WithStrictModuleBoundaries(), mono.WithJetStreamStorageDir(t.TempDir()))
+	for _, m := range []mono.Module{&streamOwner{testModule{name: "owner"}}, &filterSpy{testModule{name: "spy"}}} {
+		if err := fw.Register(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	defer func() { _ = fw.Stop(ctx) }()
+	if err := fw.Start(ctx); !errors.Is(err, monoerrors.ErrModuleBoundaryViolation) {
+		t.Fatalf("Start = %v, want ErrModuleBoundaryViolation", err)
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/go-monolith/mono/internal/lifecycle"
+	monoerrors "github.com/go-monolith/mono/pkg/errors"
 	"github.com/go-monolith/mono/pkg/types"
 )
 
@@ -516,4 +517,21 @@ func TestStop_StopsRolledBackMiddleware(t *testing.T) {
 			t.Fatalf("rolled-back middleware stopped %d times beside a running start", got)
 		}
 	})
+}
+
+// TestStart_PanicLeavesTheApplicationStartable: a panic that escaped the
+// lifecycle's Start left the application in the starting state for good.
+func TestStart_PanicLeavesTheApplicationStartable(t *testing.T) {
+	lm := &GuardLifecycle{StartFunc: func(context.Context) error { panic("boom") }}
+	fw := NewGuardApp(lm, time.Second)
+	if err := fw.Start(context.Background()); !errors.Is(err, monoerrors.ErrModulePanic) {
+		t.Fatalf("Start = %v, want ErrModulePanic", err)
+	}
+	if got := State(fw); got != types.StateCreated {
+		t.Fatalf("state %v, want created", got)
+	}
+	lm.StartFunc = nil
+	if err := fw.Start(context.Background()); err != nil {
+		t.Fatalf("retried Start: %v", err)
+	}
 }

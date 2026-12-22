@@ -1267,3 +1267,17 @@ func TestWrapModuleStartFailedKeepsCause(t *testing.T) {
 		t.Fatalf("expected both pkgerrors.ErrModuleStartFailed and the cause to be inspectable, got %v", err)
 	}
 }
+
+// TestAggregateErrorsUnwraps: the aggregated errors were flattened to text.
+func TestAggregateErrorsUnwraps(t *testing.T) {
+	err := pkgerrors.AggregateErrors([]error{
+		pkgerrors.WrapModulePanic("order", "stop", "boom"), nil, pkgerrors.ErrStopAbandoned,
+	})
+	if !errors.Is(err, pkgerrors.ErrModulePanic) || !errors.Is(err, pkgerrors.ErrStopAbandoned) {
+		t.Errorf("errors.Is does not find the aggregated errors in %v", err)
+	}
+	var moduleErr *pkgerrors.ModuleError
+	if !errors.As(err, &moduleErr) || moduleErr.ModuleName != "order" {
+		t.Errorf("errors.As does not find the ModuleError in %v", err)
+	}
+}

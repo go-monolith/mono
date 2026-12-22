@@ -305,7 +305,9 @@ func TestBeginHandler_StatesAfterShutdownAndWithoutRuntimeContext(t *testing.T) 
 	lm.mu.Lock()
 	lm.runtimeCtx = nil
 	lm.mu.Unlock()
-	ctx, ok := lm.beginHandler()
+	loopCtx, cancelLoop := lm.newLoopContext()
+	defer cancelLoop()
+	ctx, ok := lm.beginHandler(loopCtx)
 	if !ok || ctx == nil || ctx.Err() != nil {
 		t.Fatalf("beginHandler without runtime context = (%v, %v), want a live context", ctx, ok)
 	}
@@ -315,7 +317,7 @@ func TestBeginHandler_StatesAfterShutdownAndWithoutRuntimeContext(t *testing.T) 
 	lm.endHandler()
 
 	lm.cancelFetch()
-	if ctx, ok := lm.beginHandler(); ok || ctx != nil {
+	if ctx, ok := lm.beginHandler(loopCtx); ok || ctx != nil {
 		t.Fatal("beginHandler must refuse a handler once the fetch context is cancelled")
 	}
 	if lm.inFlightHandlers.Load() != 0 {

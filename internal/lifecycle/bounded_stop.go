@@ -3,10 +3,12 @@ package lifecycle
 import (
 	"context"
 	"fmt"
+	"maps"
 	"sort"
 	"time"
 
 	monoerrors "github.com/go-monolith/mono/pkg/errors"
+	"github.com/go-monolith/mono/pkg/types"
 )
 
 // StopAbandonGrace is how long after its context ended a Stop is still
@@ -86,6 +88,69 @@ func (lm *lifecycleManager) RunStop(ctx context.Context, kind, name string, stop
 // RunStopThen is RunStop with a function that is called when a Stop that was
 // abandoned has returned after all (nil: none).
 func (lm *lifecycleManager) RunStopThen(ctx context.Context, kind, name string, stop func(context.Context) error, afterAbandoned func()) (panicValue any, err error) {
+	return lm.runBounded(ctx, "Stop", kind, name, stop, afterAbandoned)
+}
+
+// runStopHooks passes event (module.stopping or module.stopped) through the
+// middleware chain, like Chain.RunModuleLifecycle, with each hook bounded as a
+// Stop is (see RunStop): a hook that ignored its context held the whole
+// shutdown, before the module's own Stop had even been called.
+//
+// A hook that is abandoned is left running and the next middleware gets the
+// event as it was before it. The middleware is then passed over until that
+// hook returns: its hooks are called one after the other, and it would cost
+// every module after this one the same wait. The Metadata map is copied for
+// each hook, so that an abandoned one does not write to a map in use.
+//
+// A panic of a hook is recovered. The errors returned name the middleware;
+// they are logged here.
+func (lm *lifecycleManager) runStopHooks(ctx context.Context, event types.ModuleLifecycleEvent) []error {
+	const kind = "middleware module"
+	var errs []error
+	for _, mw := range lm.middlewareChain.Middlewares() {
+		name := mw.Name()
+		if lm.isAbandoned(kind, name) {
+			lm.logger.Warn("Middleware hook skipped: an earlier one was abandoned and is still running",
+				"middleware", name, "event", string(event.Type), "module", event.ModuleName)
+			continue
+		}
+		in := event
+		in.Metadata = maps.Clone(event.Metadata)
+		// Buffered: an abandoned hook that returns later leaves its event
+		// here for nobody.
+		result := make(chan types.ModuleLifecycleEvent, 1)
+		panicValue, err := lm.runBounded(ctx, string(event.Type)+" hook", kind, name, func(ctx context.Context) error {
+			result <- mw.OnModuleLifecycle(ctx, in)
+			return nil
+		}, nil)
+		if panicValue != nil {
+			err = monoerrors.WrapModulePanic(name, string(event.Type)+" hook", panicValue)
+		}
+		if err != nil {
+			lm.logger.Error("Middleware hook failed while stopping a module",
+				"middleware", name, "event", string(event.Type), "module", event.ModuleName, "error", err)
+			errs = append(errs, err)
+			continue
+		}
+		select {
+		case event = <-result:
+		default: // the hook ended its goroutine without returning (runtime.Goexit)
+		}
+	}
+	return errs
+}
+
+// isAbandoned reports whether a call of kind and name was abandoned and has
+// not returned yet.
+func (lm *lifecycleManager) isAbandoned(kind, name string) bool {
+	lm.mu.RLock()
+	defer lm.mu.RUnlock()
+	return lm.abandonedStops[kind+" "+name] > 0
+}
+
+// runBounded is RunStopThen for any call made while stopping; what names the
+// call in the error and the log ("Stop", or the event of a hook).
+func (lm *lifecycleManager) runBounded(ctx context.Context, what, kind, name string, stop func(context.Context) error, afterAbandoned func()) (panicValue any, err error) {
 	type outcome struct {
 		err        error
 		panicValue any
@@ -130,7 +195,7 @@ func (lm *lifecycleManager) RunStopThen(ctx context.Context, kind, name string, 
 	lm.mu.Unlock()
 	go func() {
 		out := <-done
-		lm.logger.Warn("A Stop that was abandoned has returned",
+		lm.logger.Warn("A "+what+" that was abandoned has returned",
 			"kind", kind, "name", name, "after", time.Since(started), "error", out.err, "panic", out.panicValue)
 		// Before the Stop stops counting as abandoned: Start is refused
 		// until then, so it cannot start the middleware again between the
@@ -145,12 +210,13 @@ func (lm *lifecycleManager) RunStopThen(ctx context.Context, kind, name string, 
 		}
 		lm.mu.Unlock()
 	}()
-	return nil, fmt.Errorf("%w: Stop of %s did not return within %v after its context ended (%v) and is left running",
-		monoerrors.ErrStopAbandoned, key, wait, context.Cause(ctx))
+	return nil, fmt.Errorf("%w: %s of %s did not return within %v after its context ended (%v) and is left running",
+		monoerrors.ErrStopAbandoned, what, key, wait, context.Cause(ctx))
 }
 
 // AbandonedStops returns the modules, middleware modules and plugins whose
-// Stop was abandoned (see RunStop) and has not returned yet, as "<kind>
+// Stop was abandoned (see RunStop) and has not returned yet, and the
+// middleware modules with such a lifecycle hook (see runStopHooks), as "<kind>
 // <name>", sorted.
 func (lm *lifecycleManager) AbandonedStops() []string {
 	lm.mu.RLock()

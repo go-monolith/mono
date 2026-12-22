@@ -359,7 +359,7 @@ func (h *Harness) Start(ctx context.Context) (err error) {
 		}
 	}
 	if consumer, ok := h.module.(types.EventConsumerModule); ok {
-		if err := consumer.RegisterEventConsumers(h.registry); err != nil {
+		if err := consumer.RegisterEventConsumers(registry.NewScopedEventRegistry(h.registry, h.rec)); err != nil {
 			return monoerrors.WrapModuleStartFailed(name, err)
 		}
 	}
