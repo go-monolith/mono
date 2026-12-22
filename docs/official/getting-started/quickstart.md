@@ -264,9 +264,11 @@ This ensures `payment` module starts before `order` module.
 Now that you understand the basics:
 
 1. **[Project Structure](project-structure.md)** - Learn how to organize larger applications
-2. **[Core Concepts](../core-concepts/modules.md)** - Deep dive into modules
-3. **[Inter-Module Communication](../core-concepts/inter-module-communication.md)** - Learn about Service and Event communication patterns
-4. **[Examples](../../../examples/)** - Study the multi-module and event emitter examples
+2. **[Core Concepts](../core-concepts/README.md)** - The ideas behind the framework, in one picture
+3. **[Modules](../core-concepts/modules.md)** - The module lifecycle and the optional interfaces
+4. **[Services](../core-concepts/services/README.md)** - How one module calls another, with a page per kind of service
+5. **[Event Consumers](../core-concepts/consumers/README.md)** - How modules react to events without depending on each other
+6. **[Examples](../../../examples/)** - Study the multi-module and event emitter examples
 
 ## Troubleshooting
 
