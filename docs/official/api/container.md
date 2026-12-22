@@ -376,6 +376,29 @@ The handler acknowledges each message itself, using `Ack()`, `Nak()`, `NakWithDe
 - `DelayedPublish` (`bool`): allows `helper.WithDelay` and `helper.WithDeliverAt` on publishes to the service. See [Delayed messages](#typed-service-contracts).
 - `DeadLetter` (`*types.DeadLetterConfig`): keeps the messages given up on after `MaxDeliver`; nil by default. See [Dead Letters](#dead-letters).
 
+- `Delivery` (`types.DeliveryMode`): `types.DeliveryShared` (default) or `types.DeliveryPinned`. See [One Active Instance](#one-active-instance).
+
+#### One Active Instance
+
+By default every instance of the application pulls from the same consumer, so messages are handled concurrently and out of order across instances. With `types.DeliveryPinned` one instance handles all messages, in stream order, and the others stand by:
+
+```go
+config := mono.StreamConsumerConfig{
+    Stream:   mono.StreamConfig{Name: "ledger"},
+    Fetch:    mono.FetchConfig{BatchSize: 1},
+    Delivery: types.DeliveryPinned,
+}
+```
+
+It works for stream consumer services and event stream consumers. Cron services deliver one occurrence at a time already.
+
+- **Hand-over:** when the active instance stops, a standby takes over at once. When it dies, one takes over within `Consumer.PinnedTTL`: 30 seconds by default, or twice `Fetch.Timeout` if that is more. It must be at least a second longer than `Fetch.Timeout`. A consumer whose handler outlasts the drain budget at `Stop` is not handed over, so that no two instances handle messages at once; a standby then waits for `PinnedTTL`.
+- **Long handlers** do not lose their place: the framework keeps the instance active while its handler runs. `AckWait` still applies, so a message not acknowledged in time is delivered again; give it enough time for a whole batch.
+- **Use `BatchSize: 1` where order must survive failures.** The next message is then delivered only after the previous one was acknowledged, or given up after `MaxDeliver`. With a larger batch, a message the handler does not acknowledge comes back after later ones, a clean stop can do the same to messages fetched while it began, and an instance cut off from the server can still be working on its batch when another one takes over. A message returned at a stop counts as a delivery, so with `MaxDeliver: 1` it is given up.
+- **Managed settings:** `Consumer.MaxAckPending` is set to `Fetch.BatchSize`. Another value, an `AckPolicy` other than explicit, or a `MaxRequestBatch` makes `Start` fail with `ErrInvalidConfiguration`.
+- **Changing it on a deployed consumer** works both ways and keeps the consumer's position. From the moment the first instance of the new version starts, instances of the other version can no longer pull: they log a fetch error and consume nothing until they are replaced.
+- **Who is active:** `PinnedClientID` and `Active` in [`StreamConsumerStats`](framework.md#streamconsumerstats).
+
 #### Dead Letters
 
 Once a message has been delivered `MaxDeliver` times without an acknowledgement, the server never delivers it to that consumer again. The framework logs this at `Error` (`Message given up after MaxDeliver deliveries`, with stream, consumer, sequence and a running `total`), and likewise a message the handler terminated (`Message terminated`). With several instances, one of them logs it.

@@ -46,6 +46,12 @@ type StreamConsumerStats struct {
 	Paused         bool          `json:"paused"`
 	PauseRemaining time.Duration `json:"pause_remaining,omitempty"`
 
+	// PinnedClientID identifies the active client of a consumer with
+	// DeliveryPinned; empty while there is none. Active is true when that is
+	// this instance.
+	PinnedClientID string `json:"pinned_client_id,omitempty"`
+	Active         bool   `json:"active,omitempty"`
+
 	// HandlerErrors is the number of handler calls that returned an error or
 	// panicked; HandlerPanics is the number that panicked. A call handles a
 	// batch, except for cron.

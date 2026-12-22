@@ -216,6 +216,12 @@ func toJetStreamConsumerConfig(cfg types.ConsumerConfig) (jetstream.ConsumerConf
 		Metadata:           cfg.Metadata,
 	}
 
+	if cfg.PinnedGroup != "" {
+		jsCfg.PriorityPolicy = jetstream.PriorityPolicyPinned
+		jsCfg.PriorityGroups = []string{cfg.PinnedGroup}
+		jsCfg.PinnedTTL = cfg.PinnedTTL
+	}
+
 	// Validate and convert ack policy
 	switch cfg.AckPolicy {
 	case types.AckExplicitPolicy:
