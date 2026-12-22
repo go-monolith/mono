@@ -100,11 +100,52 @@ func target(subject string) (module, service string, ok bool) {
 //
 // A service subject has at least three tokens (services.<module>.<service>),
 // so "*" and "*.x" receive none.
+//
+// The delayed messages of a service (types.DelayedSubject) are its messages
+// too, so a pattern that receives those counts as well, such as "mono.>" and
+// "mono.*.billing.charge.*".
 func SubscriptionTarget(subject string) (module string, ok bool) {
 	if module, _, ok := target(subject); ok {
 		return module, true
 	}
 	tokens := strings.Split(subject, ".")
+	delayedModule, delayed := delayedTarget(tokens)
+	serviceModule, service := serviceTarget(tokens)
+	switch {
+	case delayed && service && delayedModule != serviceModule:
+		return "*", true
+	case delayed:
+		return delayedModule, true
+	}
+	return serviceModule, service
+}
+
+// delayedTarget returns the module whose delayed subjects,
+// mono.delayed.<module>.<service>.<id>, a pattern matches, or "*" when that is
+// any module.
+func delayedTarget(tokens []string) (module string, ok bool) {
+	want := []string{"mono", "delayed", "", "", ""} // empty: any token
+	module = "*"
+	for i, token := range tokens {
+		if i >= len(want) {
+			return "", false
+		}
+		if token == ">" {
+			return module, true
+		}
+		if token != "*" && want[i] != "" && token != want[i] {
+			return "", false
+		}
+		if i == 2 {
+			module = token
+		}
+	}
+	return module, len(tokens) == len(want)
+}
+
+// serviceTarget returns the module whose service subjects a pattern that
+// starts with a wildcard matches.
+func serviceTarget(tokens []string) (module string, ok bool) {
 	switch {
 	case tokens[0] == ">":
 		return "*", true
