@@ -109,7 +109,7 @@ container.RegisterQueueGroupService("order-placed",
 )
 ```
 
-`Send` then returns `nil` as soon as **one** group accepted the message, and an error only when every group rejected it. A group that was full does not handle that message and logs a warning. If every handler must get every message, use a [Stream Consumer](stream-consumer.md) service instead.
+`Send` then returns `nil` as soon as **one** group accepted the message, and an error only when every group rejected it. A group that was full does not handle that message and logs a warning. If every handler must get every message, publish an event instead and let each module consume it with an [Event Stream Consumer](../consumers/event-stream-consumer.md).
 
 ### Sends without waiting
 

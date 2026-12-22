@@ -78,7 +78,7 @@ Other fields of `CronServiceConfig`:
 
 ## How It Behaves
 
-- **Occurrences missed while the application was down are delivered** when it starts again; occurrences already handled are not repeated.
+- **Occurrences that fired while the application was down are delivered** when it starts again; occurrences already handled are not repeated. The schedule fires only while a NATS server is running. If the embedded server was down too, as with a single instance, the missed occurrences are not all made up: expect about one after the restart, however many were due. A job that must cover every period should work out what is missing itself.
 - **Long jobs are not delivered twice.** While the handler runs, the framework tells the server that the occurrence is in progress. There is no time limit: give a long job a limit of its own and return an error when it passes.
 - **A panic in the handler** counts as an error: it is logged with its stack and the occurrence is delivered again.
 - **Middleware does not wrap cron handlers** (access log, audit, request ID).

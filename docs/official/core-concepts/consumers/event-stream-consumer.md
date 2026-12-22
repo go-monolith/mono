@@ -46,8 +46,8 @@ import (
 func (m *AuditModule) RegisterEventConsumers(registry mono.EventRegistry) error {
     config := mono.StreamConsumerConfig{
         Stream: mono.StreamConfig{
-            Name:      "audit-order-events",
-            Retention: mono.WorkQueuePolicy,
+            Name:      "order-events", // named after the event, shared by its consumers
+            Retention: mono.InterestPolicy,
         },
         Fetch: mono.FetchConfig{BatchSize: 10},
     }
@@ -78,7 +78,7 @@ func (m *AuditModule) RegisterEventConsumers(registry mono.EventRegistry) error 
     }
 
     config := mono.StreamConsumerConfig{
-        Stream: mono.StreamConfig{Name: "audit-order-events", Retention: mono.WorkQueuePolicy},
+        Stream: mono.StreamConfig{Name: "order-events", Retention: mono.InterestPolicy},
         Fetch:  mono.FetchConfig{BatchSize: 10, Timeout: 5 * time.Second},
     }
 
@@ -119,9 +119,21 @@ An event that is neither acknowledged nor terminated within `AckWait` (30 second
 ### The stream and its consumer
 
 - **`Stream.Name` is required.** The framework creates the stream, or updates it, at `Start`, with the event's subject.
-- **Retention** decides when a stored event is removed: `mono.LimitsPolicy` (the default) keeps events until the stream's limits remove them, so they can be replayed; `mono.WorkQueuePolicy` removes an event once it is acknowledged, and allows one consumer per subject; `mono.InterestPolicy` removes it once every consumer has acknowledged it.
+- **Retention** decides when a stored event is removed: `mono.LimitsPolicy` (the default) keeps events until the stream's limits remove them, so they can be replayed; `mono.InterestPolicy` removes an event once every consumer has acknowledged it; `mono.WorkQueuePolicy` removes it once it is acknowledged, and allows only one consumer per event.
 - **The position survives restarts.** Each registration reads through a durable consumer named `<consumer-module>-<event-module>-<event>-<version>`, for example `audit-order-OrderCreated-v1`. After a restart it carries on where it stopped.
 - **By default there is no limit on deliveries**, so an event that always fails is delivered again and again. Set `Consumer.MaxDeliver` to stop after a number of attempts.
+
+### Several modules consuming the same event
+
+An event's subject belongs to one stream. Modules that consume the same event must therefore use the **same** `Stream.Name`, with `mono.InterestPolicy` or `mono.LimitsPolicy`; each module then gets every event, through its own durable consumer. Naming the stream after the event (`order-events`), not after the consumer, makes that natural.
+
+| A second module registers the same event with | Result |
+|---|---|
+| The same stream name, interest or limits retention | Works: both modules get every event |
+| Its own stream name | `Start` fails with `ErrStreamSubjectsOverlap` |
+| The same stream name, work-queue retention | `Start` fails with `ErrWorkQueueConsumerConflict` |
+
+Registrations that share a stream must also agree on its storage type.
 
 ### Events that cannot be decoded
 
@@ -135,7 +147,7 @@ Once an event has been delivered `Consumer.MaxDeliver` times without an acknowle
 
 ```go
 mono.StreamConsumerConfig{
-    Stream:     mono.StreamConfig{Name: "audit-order-events", Retention: mono.WorkQueuePolicy},
+    Stream:     mono.StreamConfig{Name: "order-events", Retention: mono.InterestPolicy},
     Consumer:   mono.ConsumerConfig{MaxDeliver: 5},
     DeadLetter: &types.DeadLetterConfig{TerminateUndecodable: true},
 }

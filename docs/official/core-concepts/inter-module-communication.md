@@ -20,7 +20,7 @@ Each pattern has its own page with examples; this page compares them.
 
 Use a **service** when the caller knows which module does the work, or needs its answer. Use an **event** when the module only reports a fact and leaves the reaction to others.
 
-## The Seven Patterns
+## The Six Patterns
 
 ### Services
 
@@ -29,8 +29,9 @@ Use a **service** when the caller knows which module does the work, or needs its
 | **Request-Reply** | The answer | No | Calls whose result is needed | [Request-Reply Services](services/request-reply.md) |
 | **Queue Group** | "Accepted" | No | Background work that may be lost in a crash | [Queue Group Services](services/queue-group.md) |
 | **Stream Consumer** | "Stored" | Yes | Work that must not be lost | [Stream Consumer Services](services/stream-consumer.md) |
-| **Cron** | (no caller) | Yes | Work on a schedule | [Cron Services](services/cron.md) |
 | **Channel** | The provider's reply | No | High-volume exchange inside one process | [Channel Services](services/channel.md) |
+
+A [Cron Service](services/cron.md) is registered like these, but it is run by a schedule, not called by another module, so it is not a way for modules to communicate and is left out of this page.
 
 ### Events
 
@@ -45,7 +46,6 @@ Use a **service** when the caller knows which module does the work, or needs its
 Does the caller know which module does the work?
 │
 ├── YES → a service
-│   ├── Runs on a schedule?                 → Cron
 │   ├── Caller needs the answer?            → Request-Reply
 │   │     (same process, microseconds matter → Channel)
 │   └── No answer needed
@@ -65,7 +65,6 @@ Does the caller know which module does the work?
 | Send a welcome email | Queue Group | Yes |
 | Archive every order, without losing one | Stream Consumer | Yes |
 | Remind a customer in 15 minutes | Stream Consumer with a [delayed message](services/stream-consumer.md#delayed-messages) | Yes |
-| Nightly rollup | Cron | Yes |
 | Feed clicks to an in-process analytics module | Channel | Yes |
 | Show "order created" in a live dashboard | Event Consumer | No |
 | Keep an audit trail of every order | Event Stream Consumer | No |
@@ -79,7 +78,6 @@ The patterns differ in who confirms that a message was handled, which decides wh
 | Request-Reply | The framework: the reply | The caller gets the error |
 | Queue Group | The framework, before the handler runs | Logged; not retried |
 | Stream Consumer | Your handler (`msg.Ack()`) | Delivered again |
-| Cron | The framework, from the handler's return value | Delivered again |
 | Channel | Nobody | The provider decides |
 | Event Consumer | Nobody | Logged; not retried |
 | Event Stream Consumer | Your handler (`msg.Ack()`) | Delivered again |
@@ -96,7 +94,6 @@ Indicative latencies (not benchmarked by this project; actual figures depend on 
 | Request-Reply | ~1ms | No |
 | Queue Group | ~1ms | No |
 | Stream Consumer | higher (persistence) | Yes |
-| Cron | schedule-driven | Yes |
 | Event Consumer | ~1ms | No |
 | Event Stream Consumer | higher (persistence) | Yes |
 

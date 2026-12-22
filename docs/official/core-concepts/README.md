@@ -54,7 +54,7 @@ An event announces that something happened. The emitter does not know who listen
 
 ### 4. [Inter-Module Communication](inter-module-communication.md)
 
-One page that compares all seven patterns and helps you choose.
+One page that compares the six ways modules communicate (four kinds of service, two kinds of event consumer) and helps you choose.
 
 ### 5. [Architecture](architecture.md)
 
@@ -116,7 +116,7 @@ No. By default the application starts its own NATS server inside the process. Se
 
 **Do I need JetStream?**
 
-Only for the patterns that store messages: stream consumer services, cron services and event stream consumers. Enable it with `WithJetStreamStorageDir`.
+Only for what stores messages: stream consumer services, cron services and event stream consumers. Enable it with `WithJetStreamStorageDir`.
 
 ## Next Steps
 

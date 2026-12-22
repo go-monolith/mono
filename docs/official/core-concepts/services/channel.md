@@ -68,7 +68,10 @@ func (m *OrderModule) SetDependencyServiceContainer(dep string, container mono.S
 }
 
 // Later, while the application runs:
-m.eventsIn <- &mono.Msg{Data: []byte(`{"type":"click","target":"button-1"}`)}
+m.eventsIn <- &mono.Msg{
+    Data:  []byte(`{"type":"click","target":"button-1"}`),
+    Reply: m.Name(), // the answer comes back to this module only
+}
 response := <-m.eventsOut
 ```
 
@@ -76,10 +79,10 @@ response := <-m.eventsOut
 
 ## How It Behaves
 
-- **Each consumer has its own `out` channel.** The framework routes what the provider sends on `out` to the consumer named in `msg.Reply`, or to every consumer when `msg.Reply` is empty.
+- **Each consumer has its own `out` channel.** The framework routes what the provider sends on `out` to the consumer named in `msg.Reply`, or to every consumer when `msg.Reply` is empty. Set `Reply` to your module name on a request, as above, and have the provider keep it on the answer; otherwise every consumer receives every answer.
 - **Answers are delivered only while the application runs.** The routing starts after every module has started and stops when shutdown begins. A module that waits for an answer inside its own `Start` or `Stop` waits for nothing.
 - **Messages are shared, not copied.** Both sides hold the same `*mono.Msg`; do not change a message after sending it.
-- **Back-pressure is yours to design.** A full channel blocks the sender; size the buffers for your load.
+- **Back-pressure works in one direction only.** A full `in` channel blocks the consumer that sends. A consumer's full `out` channel does not block the provider: the framework drops the message and logs a warning. Keep reading `out`, and size the buffers for your load.
 - **The provider owns the goroutine.** Stop it in the module's `Stop`.
 
 ## See Also
