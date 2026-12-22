@@ -689,7 +689,8 @@ func MinimiseSubjects(subjects []string) []string {
 // one-way setting (OneWayStreamSettings) that only one of them enables, the
 // settings taken as the server would hold them (NormalisedStreamConfig). A
 // registration that seals a stream with message schedules is rejected too
-// (CheckSealedStream, wrapping ErrInvalidConfiguration). Every
+// (CheckSealedStream, wrapping ErrInvalidConfiguration), and so are two that
+// disagree on AllowAtomicPublish. Every
 // registration writes the stream configuration, so the second one would be
 // rejected by the server; checking the registrations first fails before
 // anything is created, on a new deployment too, and names both of them. Other
@@ -716,6 +717,12 @@ func CheckStreamRegistrations(regs []StreamRegistration) error {
 				"NATS cannot change the storage type of an existing stream, or its retention to or from work-queue, "+
 				"so every registration of a stream must agree on them",
 				monoerrors.ErrStreamConfigImmutable, reg.Stream.Name, regs[j].Owner, reg.Owner, strings.Join(diffs, ", and "))
+		}
+		if other.AllowAtomicPublish != reg.Stream.AllowAtomicPublish {
+			// The registration set up last would win, silently.
+			return fmt.Errorf("%w: stream %s is registered by the %s and by the %s, of which only one sets AllowAtomicPublish; "+
+				"every registration of a stream must agree on it",
+				monoerrors.ErrInvalidConfiguration, reg.Stream.Name, regs[j].Owner, reg.Owner)
 		}
 		// A one-way setting that one registration has on and another off is
 		// switched on by the first write and cannot be switched off by the

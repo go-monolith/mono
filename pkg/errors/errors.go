@@ -58,6 +58,29 @@ var (
 	// when the service was not registered for it.
 	ErrDelayedPublishNotEnabled = errors.New("delayed publish is not enabled: register the stream consumer service with StreamConsumerConfig.DelayedPublish")
 
+	// ErrBatchNotEnabled is returned by an atomic batch publish to a stream
+	// that does not allow it.
+	ErrBatchNotEnabled = errors.New("atomic batch publish is not enabled: register the stream with StreamConfig.AllowAtomicPublish")
+
+	// ErrBatchAcrossStreams is returned by an atomic batch publish whose
+	// subjects belong to more than one stream; nothing was sent.
+	ErrBatchAcrossStreams = errors.New("the messages of a batch must belong to one stream")
+
+	// ErrBatchTooLarge is returned by an atomic batch publish with more
+	// messages than a batch may have; nothing is stored.
+	ErrBatchTooLarge = errors.New("too many messages in a batch")
+
+	// ErrBatchIncomplete is returned by an atomic batch publish when the
+	// server did not get every message, or has too many batches in progress;
+	// nothing is stored and the batch can be published again.
+	ErrBatchIncomplete = errors.New("the server did not get the whole batch")
+
+	// ErrBatchDuplicate is returned by an atomic batch publish when the stream
+	// holds a message with one of its message IDs, within the duplicate
+	// window. This attempt stored nothing. If the same batch was published
+	// before, that attempt stored it.
+	ErrBatchDuplicate = errors.New("the stream already holds a message with a message ID of the batch")
+
 	// ErrDelayedMessageNotFound is returned when a delayed message to cancel
 	// is not waiting: it was delivered, cancelled or never published.
 	ErrDelayedMessageNotFound = errors.New("delayed message not found")

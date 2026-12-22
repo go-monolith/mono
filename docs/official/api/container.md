@@ -108,6 +108,36 @@ if errors.Is(err, monoerrors.ErrDelayedMessageNotFound) {
 - **Subjects:** a waiting message is stored on `mono.delayed.<module>.<service>.<id>`, which the framework adds to the stream. The consumer is filtered on its registration's `Subjects`, unless it has a filter of its own. On a stream shared by several registrations, all must set `Stream.AllowMsgSchedules` (or `DelayedPublish`), and none may use interest retention or receive these subjects; otherwise `Start` fails. Module boundaries treat these subjects like the service's own.
 - **Stream consumer services only:** an event stream consumer with `DelayedPublish` is rejected. `monotest` has no JetStream, so test delayed publishing with a real application.
 
+**Several messages, all or none.** `helper.PublishBatch` stores a group of events and service messages in one stream, or none of them:
+
+```go
+// Every registration on the stream
+Stream: mono.StreamConfig{Name: "orders", AllowAtomicPublish: true}
+
+// Publisher
+_, err := helper.PublishBatch(ctx, m.eventBus,
+    helper.BatchEvent(contract.OrderCreatedV1, created, helper.WithMsgID("created-"+id)),
+    helper.BatchService(contract.ChargeCard, charge, helper.WithMsgID("charge-"+id)),
+)
+if err != nil && !errors.Is(err, monoerrors.ErrBatchDuplicate) {
+    return err
+}
+```
+
+- **One stream:** the server cannot store messages of different streams atomically. Give what belongs together the same `Stream.Name`; a batch across streams fails with `ErrBatchAcrossStreams` before anything is sent. `AllowAtomicPublish` can be switched on and off at any time, but registrations that share a stream must agree on it.
+- **Retries:** after a timeout or a lost connection the batch may be stored or not. Publish it again with the same `WithMsgID` on **every** message: if it was stored, the retry fails with `ErrBatchDuplicate` and stores nothing. The same error means a genuine conflict if you reuse the message ID of another message.
+- **Limits:** at most 1,000 messages (`types.MaxBatchMessages`), each within the maximum payload. Both are checked before sending. No delayed messages.
+- **`BatchService`** publishes to `services.<module>.<service>`; use `helper.BatchMsg` for a service with other `Stream.Subjects`. Batches do not pass through the outgoing-message middleware. Module boundaries apply to every message.
+- **Not an outbox:** nothing is atomic with your own database.
+
+| Error | Meaning |
+|-------|---------|
+| `ErrBatchNotEnabled` | The stream has no `AllowAtomicPublish` |
+| `ErrBatchAcrossStreams` | The subjects belong to several streams |
+| `ErrBatchTooLarge` | More messages than allowed |
+| `ErrBatchDuplicate` | A message ID is stored already |
+| `ErrBatchIncomplete` | The server missed a message or has too many batches in progress; publish again |
+
 See the [Module Boundaries Guide](../guides/module-boundaries.md) for where contracts live and how consumers use them.
 
 ### String-based typed helpers

@@ -288,6 +288,18 @@ func (e EventDefinition[T]) Unmarshal(msg *Msg) (T, error) {
 	return event, nil
 }
 
+// Marshal serializes an event payload as Publish does.
+func (e EventDefinition[T]) Marshal(event T) ([]byte, error) {
+	if e.marshal == nil {
+		return nil, errors.New("event definition is not initialized: create it with helper.EventDefinition")
+	}
+	data, err := e.marshal(event)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal event: %w", err)
+	}
+	return data, nil
+}
+
 // ToBase returns the embedded BaseEventDefinition for use with the EventRegistry interface.
 //
 // Example:
