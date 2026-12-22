@@ -553,6 +553,10 @@ watcher, err := bucket.Watch(">", kvjetstream.WithIgnoreDeletes())
 watcher, err := bucket.Watch(">", kvjetstream.WithResumeFromRevision(100))
 ```
 
+### Watcher Limit
+
+Each open watcher is a consumer of the bucket's stream, and the server allows 1000 consumers per stream by default, so a bucket has at most **1000 concurrent watchers**. The next `Watch` fails with `maximum consumers limit reached`. Stop watchers you no longer need, share one watcher between readers, or raise the server's default with `default_max_consumers` in the NATS config file (see [Consumers per stream](../api/framework.md#consumers-per-stream)).
+
 ### Using Multiple Buckets
 
 ```go

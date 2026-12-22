@@ -10,9 +10,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # go.mod requires Go 1.26: older releases would only pass by
-        # downloading a 1.26 toolchain, so they are not tested.
-        go-version: ['1.26', '1.27']
+        # go.mod requires Go 1.27 (nats-server v2.15 does): older releases
+        # would only pass by downloading a 1.27 toolchain, so they are not
+        # tested.
+        go-version: ['1.27']
 
     name: Go ${{ matrix.go-version }}
 
@@ -58,14 +59,14 @@ jobs:
     # test-coverage-check` step so that a run which fails the floor still
     # publishes the numbers that explain why.
     - name: Coverage profile
-      if: matrix.go-version == '1.26'
+      if: matrix.go-version == '1.27'
       run: make test-coverage-ci
 
     # Reporting, not gating. Pull requests from forks cannot read the
     # repository secret, so continue-on-error covers the whole step —
     # fail_ci_if_error alone does not cover a failed CLI download.
     - name: Upload coverage to Codecov
-      if: matrix.go-version == '1.26'
+      if: matrix.go-version == '1.27'
       continue-on-error: true
       uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5.5.5
       with:
@@ -78,5 +79,5 @@ jobs:
         fail_ci_if_error: false
 
     - name: Coverage floor
-      if: matrix.go-version == '1.26'
+      if: matrix.go-version == '1.27'
       run: ./scripts/coverage-gate.sh coverage.out

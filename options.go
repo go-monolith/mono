@@ -310,6 +310,9 @@ func WithNATSClientName(name string) MonoFrameworkOption {
 // events, and a drain timeout. Options given here are applied after them, so
 // they can add to or override those defaults.
 //
+// An option that sets TLS, nats.Options.TLSConfig included, requires TLS: the
+// connection fails with nats.ErrSecureConnWanted when the server has none.
+//
 // Example:
 //
 //	mono.NewMonoApplication(mono.WithNATSClientOptions(

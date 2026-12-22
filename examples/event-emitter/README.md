@@ -23,7 +23,7 @@ It shows how to declare, publish and consume typed events, and two ways of regis
 
 ## Running the Example
 
-Prerequisites: Go 1.26 or higher, and a clone of this repository (the example is built from the framework's own Go module).
+Prerequisites: Go 1.27 or higher, and a clone of this repository (the example is built from the framework's own Go module).
 
 ```bash
 cd examples/event-emitter

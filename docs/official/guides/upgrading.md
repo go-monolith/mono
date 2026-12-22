@@ -6,7 +6,10 @@ This page covers upgrading an application from any v0.1.x release to v0.2.x. Eac
 
 | You have | Read |
 |----------|------|
-| Any application | [Go 1.26](#go-126-and-nats-server-v21410) |
+| Any application | [Go 1.27 and nats-server v2.15](#go-127-and-nats-server-v215) |
+| `WithNATSClientOptions` with an option that sets `TLSConfig` itself | [TLS settings require TLS](#tls-settings-in-a-client-option-require-tls) |
+| More than 1000 consumers on a stream, or watchers on a KV bucket | [Consumer limit](#at-most-1000-consumers-per-stream-by-default) |
+| `WithNATSClustering` | [Rolling a cluster to nats-server v2.15](#rolling-a-cluster-to-nats-server-v215) |
 | Stream consumer services | [Durable stream consumers](#stream-consumer-services-use-durable-consumers) |
 | JetStream (single server or cluster) | [`Start` waits for JetStream](#start-waits-for-jetstream), [Non-durable consumers at start](#non-durable-consumers-are-protected-at-start) |
 | `WithNATSClustering` | [Clustering changes](#clustering-changes) |
@@ -19,9 +22,33 @@ Everything else upgrades without a code change.
 
 ## Changes That May Need Action
 
-### Go 1.26 and nats-server v2.14.10
+### Go 1.27 and nats-server v2.15
 
-*v0.2.0.* The minimum Go version is **1.26**. The embedded server is **nats-server v2.14.10** (nats.go v1.55.0). Raise the `go` directive of your module.
+*After v0.2.33.* The minimum Go version is **1.27**, which nats-server v2.15 requires. The embedded server is **nats-server v2.15.4** (nats.go v1.56.0). Raise the `go` directive of your module. (v0.2.0 to v0.2.33 require Go 1.26 and embed nats-server v2.14.10.)
+
+### TLS settings in a client option require TLS
+
+*After v0.2.33.* An option passed to [`WithNATSClientOptions`](../api/framework.md#withnatsclientoptions) that sets `nats.Options.TLSConfig`, `RootCAsCB` or `TLSCertCB` directly now requires TLS, as `nats.Secure` does (nats.go v1.56.0):
+
+- **A server without TLS:** `NewMonoApplication` fails (`nats.ErrSecureConnWanted`). Before, the settings were ignored and the connection was plaintext. Remove them, or enable TLS on the server.
+- **The embedded server with `WithNATSClientTLS`, in-process:** the framework's connection now uses TLS, and the server certificate must verify against the option's CA. It was plaintext.
+
+`nats.ErrSecureConnWanted` is now wrapped: compare it with `errors.Is`. The framework's own TLS settings (`ExternalNATSConfig`, `helper.NATSClientTLS`) already required TLS and do not change.
+
+### At most 1000 consumers per stream by default
+
+*After v0.2.33.* nats-server v2.15 refuses consumer 1001 on a stream that sets no `MaxConsumers` (`maximum consumers limit reached`, code 10026). Existing consumers are kept. Every watcher of a KV bucket is a consumer of the bucket's stream, so a bucket has at most 1000 concurrent watchers.
+
+- **A stream of your own:** set `StreamConfig.MaxConsumers`.
+- **A KV bucket, or all streams:** set the server's default in the file given to [`WithNATSConfigFile`](../api/framework.md#withnatsconfigfile). See [Consumers per stream](../api/framework.md#consumers-per-stream).
+
+### Rolling a cluster to nats-server v2.15
+
+*After v0.2.33.* From the [NATS 2.15 upgrade guide](https://docs.nats.io/release-notes/upgrade-to-2.15):
+
+- **Upgrade from nats-server v2.14.7 or later.** mono v0.2.0 and later embed v2.14.10. Upgrade a cluster on mono v0.1.x to v0.2.33 first.
+- **Do not change replicas during the rollout.** A scale or move started while servers of both versions run stalls until every server runs v2.15. Raise `WithJetStreamDefaultReplicas`, `StreamConfig.Replicas` or `CronServiceConfig.Replicas` in a separate deploy after it. Creating and deleting streams and consumers is not affected.
+- **Roll back only to nats-server v2.14.7 or later**, and finish replica changes first: one started on v2.15 does not complete on v2.14. Remove `default_max_consumers` from the config file, which v2.14 does not know.
 
 ### Stream consumer services use durable consumers
 
@@ -154,6 +181,10 @@ A `SourceSubject` under the service's own subjects (`services.<module>.<name>.<a
 
 See [Changing a Consumer Setting That Cannot Be Changed](../api/container.md#changing-a-consumer-setting-that-cannot-be-changed).
 
+### Removing a work-queue consumer's filter can fail `Start` (after v0.2.33)
+
+*After v0.2.33.* If a service on a work-queue stream drops its filter while another consumer exists on the stream (for example the durable of a service you removed), `Start` fails with `ErrWorkQueueConsumerConflict`, which names that consumer. nats-server v2.14 accepted the change, and the two consumers competed for the messages. Delete the consumer that is no longer used (`nats consumer rm <stream> <consumer>`): the messages it did not acknowledge go to the remaining one.
+
 ### Clear errors for work-queue consumers and overlapping stream subjects (v0.2.16)
 
 *v0.2.16.* Three configurations that failed `Start` with a server error naming nothing now say what is in the way. Nothing is deleted or moved automatically.
@@ -166,7 +197,7 @@ See [Changing a Consumer Setting That Cannot Be Changed](../api/container.md#cha
 
 **Configurations that used to start and may now fail**, because the registrations are checked before anything is created:
 
-- **Two registrations on the same subjects of one work-queue stream.** The server rejects the second consumer when it is *created*, so such a configuration normally never started. It did start when the second consumer already existed with a filter and the filter was then removed from the configuration: the server accepts that update. Two consumers then competed for the same messages. `Start` now fails with `ErrWorkQueueConsumerConflict`; give the registrations subjects or filters that do not overlap, or use interest retention on a new stream.
+- **Two registrations on the same subjects of one work-queue stream.** The server rejects the second consumer when it is *created*, so such a configuration normally never started. It did start when the second consumer already existed with a filter and the filter was then removed from the configuration: nats-server v2.14 accepts that update (v2.15 rejects it). Two consumers then competed for the same messages. `Start` now fails with `ErrWorkQueueConsumerConflict`; give the registrations subjects or filters that do not overlap, or use interest retention on a new stream.
 - **Two registrations with overlapping subjects on streams with different names.** This always failed, at the second stream's write; it now fails before the first stream is created, with `ErrStreamSubjectsOverlap`.
 
 See [Work-Queue Streams: One Consumer per Subject](../api/container.md#work-queue-streams-one-consumer-per-subject), [Renaming a Stream, or Switching a Service Between Stream Consumer and Cron](../api/container.md#renaming-a-stream-or-switching-a-service-between-stream-consumer-and-cron) and [Lowering a Stream's Consumer Limits](../api/container.md#lowering-a-streams-consumer-limits).
