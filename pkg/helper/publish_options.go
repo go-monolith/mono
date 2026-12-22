@@ -2,6 +2,7 @@ package helper
 
 import (
 	stderrors "errors"
+	"time"
 
 	"github.com/go-monolith/mono/pkg/types"
 )
@@ -23,6 +24,9 @@ type PublishOption func(*publishOptions)
 type publishOptions struct {
 	msgID    string
 	msgIDSet bool
+
+	deliverAt time.Time // set by WithDelay and WithDeliverAt
+	delayed   bool
 }
 
 // WithMsgID sets the JetStream message ID (the Nats-Msg-Id header) of the
@@ -64,6 +68,9 @@ func buildPublishOptions(opts []PublishOption) (publishOptions, error) {
 	}
 	if o.msgIDSet && o.msgID == "" {
 		return o, ErrEmptyMsgID
+	}
+	if o.delayed && o.deliverAt.IsZero() {
+		return o, ErrZeroDeliverAt
 	}
 	return o, nil
 }

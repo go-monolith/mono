@@ -72,6 +72,12 @@ func (c *serviceContainer) RegisterStreamConsumerService(
 	// Derive publish subject from first entry (concrete subject for consistency with RequestReply/QueueGroup)
 	subject := derivePublishSubject(config.Stream.Subjects[0])
 
+	// The stream plan adds the subjects of the delayed messages to the stream
+	// and keeps them from the consumers (lifecycle.NewStreamPlan).
+	if config.DelayedPublish {
+		config.Stream.AllowMsgSchedules = true
+	}
+
 	// Create service entry
 	entry := &types.ServiceEntry{
 		Type:                  types.ServiceTypeStreamConsumer,
@@ -169,6 +175,8 @@ func (c *serviceContainer) GetStreamConsumerService(name string) (types.StreamCo
 		middlewareChain: c.middlewareChain,
 		serviceName:     name,
 		moduleName:      entry.ModuleName,
+		stream:          entry.StreamConsumerConfig.Stream.Name,
+		delayed:         entry.StreamConsumerConfig.DelayedPublish,
 	}, nil
 }
 
@@ -179,6 +187,8 @@ type streamConsumerClient struct {
 	middlewareChain types.MiddlewareChainRunner
 	serviceName     string
 	moduleName      string
+	stream          string
+	delayed         bool // registered with DelayedPublish
 }
 
 // runMiddleware runs the message through the middleware chain, allowing header injection.

@@ -53,6 +53,15 @@ var (
 	// retry, and with several instances the retry usually lands on another one.
 	ErrServiceOverloaded = errors.New("service overloaded")
 
+	// ErrDelayedPublishNotEnabled is returned by a publish with a delay
+	// (helper.WithDelay, helper.WithDeliverAt), or the cancellation of one,
+	// when the service was not registered for it.
+	ErrDelayedPublishNotEnabled = errors.New("delayed publish is not enabled: register the stream consumer service with StreamConsumerConfig.DelayedPublish")
+
+	// ErrDelayedMessageNotFound is returned when a delayed message to cancel
+	// is not waiting: it was delivered, cancelled or never published.
+	ErrDelayedMessageNotFound = errors.New("delayed message not found")
+
 	// ErrJetStreamNotEnabled is returned when a service or consumer that
 	// needs JetStream (a stream consumer service, cron service or event
 	// stream consumer) is registered while the embedded NATS server runs

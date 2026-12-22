@@ -63,6 +63,16 @@ var (
 // services.* ("services.>", "services.*.x") address every module and are
 // treated as a foreign target.
 func target(subject string) (module, service string, ok bool) {
+	if delayed, ok := strings.CutPrefix(subject, types.DelayedSubjectPrefix); ok {
+		// mono.delayed.<module>.<service>.<id>: the server publishes what is
+		// stored there to the service.
+		module, rest, _ := strings.Cut(delayed, ".")
+		service, _, _ := strings.Cut(rest, ".")
+		if service == "*" || service == ">" {
+			service = ""
+		}
+		return module, service, module != ""
+	}
 	if !strings.HasPrefix(subject, "services.") {
 		return "", "", false
 	}
