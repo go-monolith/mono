@@ -22,11 +22,15 @@ type NATSConfig struct {
 	JetStreamEnabled bool
 	JetStreamDomain  string
 	StorageDir       string
-	ClusterEnabled   bool
-	ClusterName      string
-	ClusterHost      string
-	ClusterPort      int
-	ClusterRoutes    []string
+	// SyncInterval and SyncAlways set when JetStream data is synced to disk;
+	// zero and false leave it to the config file or to nats-server.
+	SyncInterval   time.Duration
+	SyncAlways     bool
+	ClusterEnabled bool
+	ClusterName    string
+	ClusterHost    string
+	ClusterPort    int
+	ClusterRoutes  []string
 	// ServerName is the server_name of the embedded server; empty leaves it
 	// to the config file or to nats-server.
 	ServerName string
@@ -187,6 +191,25 @@ func WithJetStreamDomain(domain string) NATSOption {
 			return fmt.Errorf("JetStream domain cannot be empty")
 		}
 		cfg.JetStreamDomain = domain
+		return nil
+	}
+}
+
+// WithJetStreamSyncInterval sets how often JetStream data is synced to disk.
+func WithJetStreamSyncInterval(d time.Duration) NATSOption {
+	return func(cfg *NATSConfig) error {
+		if d < types.MinJetStreamSyncInterval {
+			return fmt.Errorf("JetStream sync interval must be at least %v, got %v", types.MinJetStreamSyncInterval, d)
+		}
+		cfg.SyncInterval, cfg.SyncAlways = d, false
+		return nil
+	}
+}
+
+// WithJetStreamSyncAlways syncs JetStream data to disk on every write.
+func WithJetStreamSyncAlways() NATSOption {
+	return func(cfg *NATSConfig) error {
+		cfg.SyncInterval, cfg.SyncAlways = 0, true
 		return nil
 	}
 }

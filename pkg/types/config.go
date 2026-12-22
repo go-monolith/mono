@@ -127,6 +127,10 @@ type ServiceDiscoveryConfig struct {
 	Metadata map[string]string
 }
 
+// MinJetStreamSyncInterval is the shortest interval WithJetStreamSyncInterval
+// accepts.
+const MinJetStreamSyncInterval = 100 * time.Millisecond
+
 // NATSOptions holds NATS server configuration.
 type NATSOptions struct {
 	Host string
@@ -140,15 +144,21 @@ type NATSOptions struct {
 	HostSet          bool
 	PortSet          bool
 	MaxPayloadSet    bool
-	DontListen       bool     // If true, server won't listen on TCP (useful for in-process only). Requires UseInProcessConn=true.
-	UseInProcessConn bool     // If true, client uses in-process connection instead of TCP. Can be used independently or with DontListen.
-	JetStreamEnabled bool     // Track if JetStream is requested
-	JetStreamDomain  string   // JetStream domain for multi-tenancy
-	JetStreamDir     string   // JetStream storage directory
-	ClusterName      string   // NATS cluster name
-	ClusterHost      string   // NATS cluster host for inter-node communication
-	ClusterPort      int      // NATS cluster port for inter-node communication
-	ClusterRoutes    []string // NATS cluster routes (URLs to other cluster nodes)
+	DontListen       bool   // If true, server won't listen on TCP (useful for in-process only). Requires UseInProcessConn=true.
+	UseInProcessConn bool   // If true, client uses in-process connection instead of TCP. Can be used independently or with DontListen.
+	JetStreamEnabled bool   // Track if JetStream is requested
+	JetStreamDomain  string // JetStream domain for multi-tenancy
+	JetStreamDir     string // JetStream storage directory
+	// JetStreamSyncInterval and JetStreamSyncAlways set when JetStream data
+	// is synced to disk (WithJetStreamSyncInterval, WithJetStreamSyncAlways);
+	// at most one is set. Zero and false leave it to the config file or to
+	// nats-server's default (2 minutes).
+	JetStreamSyncInterval time.Duration
+	JetStreamSyncAlways   bool
+	ClusterName           string   // NATS cluster name
+	ClusterHost           string   // NATS cluster host for inter-node communication
+	ClusterPort           int      // NATS cluster port for inter-node communication
+	ClusterRoutes         []string // NATS cluster routes (URLs to other cluster nodes)
 	// ServerName is the NATS server name (server_name). Clustered JetStream
 	// requires it to be unique within the cluster and stable across restarts.
 	// Empty leaves the name to the config file, or to nats-server's default

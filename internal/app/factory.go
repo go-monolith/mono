@@ -154,6 +154,12 @@ func buildNATSOptions(cfg types.NATSOptions) []nats.NATSOption {
 		opts = append(opts, nats.WithJetStreamDomain(cfg.JetStreamDomain))
 	}
 
+	if cfg.JetStreamSyncAlways {
+		opts = append(opts, nats.WithJetStreamSyncAlways())
+	} else if cfg.JetStreamSyncInterval != 0 {
+		opts = append(opts, nats.WithJetStreamSyncInterval(cfg.JetStreamSyncInterval))
+	}
+
 	// Add clustering configuration if configured
 	if cfg.ClusterName != "" {
 		opts = append(opts, nats.WithClustering(

@@ -112,6 +112,8 @@ func TestNewNATSManager_ExternalRejectsEmbeddedServerSettings(t *testing.T) {
 		"config file":    WithConfigFile("/etc/nats.conf"),
 		"JetStream":      WithJetStream("/data"),
 		"domain":         WithJetStreamDomain("hub"),
+		"sync interval":  WithJetStreamSyncInterval(time.Second),
+		"sync always":    WithJetStreamSyncAlways(),
 		"clustering":     WithClustering("c", "127.0.0.1", 6222, nil),
 		"server name":    WithServerName("n1"),
 		"cluster auth":   WithClusterAuth("u", "p"),
