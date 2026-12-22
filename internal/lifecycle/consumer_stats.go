@@ -74,6 +74,8 @@ func (lm *lifecycleManager) StreamConsumerStats(ctx context.Context) []types.Str
 			s.NumRedelivered, s.NumWaiting = info.NumRedelivered, info.NumWaiting
 			s.DeliveredStreamSeq, s.AckFloorStreamSeq = info.Delivered.Stream, info.AckFloor.Stream
 			s.Paused, s.PauseRemaining = info.Paused, info.PauseRemaining
+			s.PinnedClientID = PinnedClient(info)
+			s.Active = s.PinnedClientID != "" && s.PinnedClientID == r.lastPin()
 		}
 		out[i] = s
 	})

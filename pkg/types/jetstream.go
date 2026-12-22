@@ -1,6 +1,9 @@
 package types
 
-import "time"
+import (
+	"fmt"
+	"time"
+)
 
 // RetentionPolicy defines the retention policy for a stream.
 //
@@ -694,6 +697,60 @@ type ConsumerConfig struct {
 	// associating metadata on the consumer. This feature requires
 	// nats-server v2.10.0 or later.
 	Metadata map[string]string `json:"metadata,omitempty"`
+
+	// PinnedGroup, when set, makes this a consumer with one active client: the
+	// server delivers to one of the clients that pull for this priority group
+	// until it stops pulling for PinnedTTL. A pull that does not name the group
+	// is rejected. For a stream consumer service or event stream consumer it is
+	// managed by the framework (see StreamConsumerConfig.Delivery) and must be
+	// left empty.
+	PinnedGroup string `json:"pinned_group,omitempty"`
+
+	// PinnedTTL is how long the active client may go without pulling before
+	// the server serves another one. It only applies together with PinnedGroup
+	// or DeliveryPinned; see DeliveryPinned for its default there.
+	PinnedTTL time.Duration `json:"pinned_ttl,omitempty"`
+}
+
+// DeliveryMode selects how the instances of an application share the messages
+// of a stream consumer service or event stream consumer.
+type DeliveryMode int
+
+const (
+	// DeliveryShared hands batches to whichever instance asks, so that all of
+	// them work, concurrently and out of order across instances. It is the
+	// default.
+	DeliveryShared DeliveryMode = iota
+
+	// DeliveryPinned hands all messages to one instance, in stream order. The
+	// others stand by; one of them takes over at once when the active instance
+	// stops, and within ConsumerConfig.PinnedTTL when it dies. PinnedTTL is 30
+	// seconds when zero (twice Fetch.Timeout if that is more) and must be at
+	// least a second longer than Fetch.Timeout.
+	//
+	// The framework sets MaxAckPending to Fetch.BatchSize and keeps the
+	// instance active while its handler runs, however long that takes.
+	//
+	// With Fetch.BatchSize 1 the order also holds when a message fails: the
+	// next one is delivered only after it was acknowledged, or given up after
+	// MaxDeliver. With a larger batch, a message that is not acknowledged is
+	// delivered again after later ones, and an instance cut off from the
+	// server can still be handling a batch when another takes over. Use 1 where
+	// order matters more than throughput. In every case a message that is not
+	// acknowledged within AckWait is delivered again, possibly to the next
+	// active instance while the first still handles it.
+	DeliveryPinned
+)
+
+// String returns "shared" or "pinned".
+func (m DeliveryMode) String() string {
+	switch m {
+	case DeliveryShared:
+		return "shared"
+	case DeliveryPinned:
+		return "pinned"
+	}
+	return fmt.Sprintf("DeliveryMode(%d)", int(m))
 }
 
 // FetchConfig configures the fetch behavior for JetStream pull consumers.
@@ -724,6 +781,14 @@ type StreamConsumerConfig struct {
 	// Fetch contains the fetch loop configuration for the pull consumer.
 	// Optional: defaults are applied for BatchSize (10) and Timeout (5s).
 	Fetch FetchConfig `json:"fetch"`
+
+	// Delivery selects whether all instances of the application handle the
+	// messages (DeliveryShared, the default) or one at a time, in order
+	// (DeliveryPinned). It can be changed on an existing consumer in both
+	// directions and keeps its position. Running instances with the other
+	// setting cannot pull from it any more, so they consume nothing until they
+	// are replaced.
+	Delivery DeliveryMode `json:"delivery,omitempty"`
 
 	// DeadLetter, when set, keeps the messages the consumer gives up on after
 	// MaxDeliver deliveries (see DeadLetterConfig). When nil they are only
