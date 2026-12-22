@@ -2,7 +2,7 @@
 
 This page explains how the Monolith Framework is organized: its layers and components, the order in which it starts and stops modules, and the subject names it uses.
 
-**When to read it:** after [Modules](modules.md) and [Services](services.md), when you want to know what happens around your modules at startup and shutdown.
+**When to read it:** after [Modules](modules.md) and [Services](services/README.md), when you want to know what happens around your modules at startup and shutdown.
 
 ## Layered Architecture
 

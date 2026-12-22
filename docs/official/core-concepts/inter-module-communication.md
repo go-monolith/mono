@@ -1,783 +1,117 @@
 # Inter-Module Communication
 
-Modules talk to each other in two ways: **services** (one module calls another, which makes it a dependency) and **events** (a module announces something, and any module may react). Read this page to choose a pattern and see how each one is used. The exact methods are in the [ServiceContainer API](../api/container.md) and the [EventRegistry API](../api/eventregistry.md).
+Modules never call each other's Go code. They talk in one of two ways, and this page helps you pick:
 
-If you are unsure which pattern to use, start with [Choosing the Right Pattern](#choosing-the-right-pattern).
+- **Services:** one module asks another to do something. The caller names the provider and depends on it.
+- **Events:** a module announces that something happened. Whoever is interested reacts, and nobody depends on anybody.
 
-## Communication Categories
+Each pattern has its own page with examples; this page compares them.
 
-| Category | Creates Dependency | Example |
-|----------|-------------------|---------|
-| **Service Communication** | ✓ Yes | Module B calls Module A's service → B depends on A |
-| **Event Communication** | ✗ No | Module A emits event → Any module can consume |
+## Services or Events?
 
-### Key Difference
+| | Services | Events |
+|---|---|---|
+| **What it expresses** | "Do this for me" | "This happened" |
+| **Creates a dependency** | Yes: the consumer lists the provider in `Dependencies()` | No |
+| **Who receives it** | The one provider | Every module that registered a consumer |
+| **Startup order** | The provider starts first | Independent |
+| **Found through** | The dependency's `ServiceContainer` | The `EventRegistry` |
+| **Read more** | [Services](services/README.md) | [Event Consumers](consumers/README.md) |
 
-**Service Communication** creates explicit dependencies between modules:
-- Module B must declare Module A as a dependency via `Dependencies() []string`
-- Framework injects Module A's `ServiceContainer` via `SetDependencyServiceContainer()`
-- Framework enforces startup order (A starts before B)
+Use a **service** when the caller knows which module does the work, or needs its answer. Use an **event** when the module only reports a fact and leaves the reaction to others.
 
-**Event Communication** has no dependencies between modules:
-- Module A only declares which events it will emit via `EmitEvents()`
-- Any module can subscribe to events via `RegisterEventConsumers(registry)`
-- Emitter doesn't know (or care) who consumes its events
-- Consumers can freely subscribe without coupling to the emitter
+## The Six Patterns
 
----
+### Services
 
-## Part 1: Service Communication Patterns
+| Pattern | The caller gets | Stored on disk | Use it for | Page |
+|---------|-----------------|----------------|------------|------|
+| **Request-Reply** | The answer | No | Calls whose result is needed | [Request-Reply Services](services/request-reply.md) |
+| **Queue Group** | "Accepted" | No | Background work that may be lost in a crash | [Queue Group Services](services/queue-group.md) |
+| **Stream Consumer** | "Stored" | Yes | Work that must not be lost | [Stream Consumer Services](services/stream-consumer.md) |
+| **Channel** | The provider's reply | No | High-volume exchange inside one process | [Channel Services](services/channel.md) |
 
-Service communication creates a **direct dependency** between modules. Use these when one module needs to call another module's functionality.
+A [Cron Service](services/cron.md) is registered like these, but it is run by a schedule, not called by another module, so it is not a way for modules to communicate and is left out of this page.
 
-### Service Pattern Comparison
+### Events
 
-| Pattern | Durability | Use Case | Synchronous |
-|---------|-----------|----------|------------|
-| **Channel** | None | In-process, high throughput | Yes |
-| **Request-Reply** | None | Synchronous service calls | Yes |
-| **Queue Group** | None | Load-balanced async work | No |
-| **Stream Consumer** | JetStream | Durable message processing | No |
-| **Cron** | JetStream | Periodic / scheduled work | No |
-
-Typical latencies are in [Performance Characteristics](#performance-characteristics).
-
-### Typed Service Contracts
-
-A contract declares a service once, in the provider's `contract` sub-package, with its request and response types. The provider registers through it and consumers call through it, so:
-
-- the service name, kind and serialization live in one place;
-- consumers never import the provider's module package.
-
-```go
-// inventory/contract/contract.go
-var CheckStock = helper.RequestReplyService[CheckStockRequest, CheckStockResponse]("inventory", "check-stock")
-
-// inventory/module.go (provider)
-func (m *InventoryModule) RegisterServices(c mono.ServiceContainer) error {
-    return contract.CheckStock.Register(c, m.checkStock) // typed handler, JSON by default
-}
-
-// order/adapter.go (consumer, with the container received in SetDependencyServiceContainer)
-resp, err := inventorycontract.CheckStock.Call(ctx, m.inventory, inventorycontract.CheckStockRequest{ProductID: id, Quantity: 1})
-```
-
-`helper.QueueGroupService[T]` (`Register`/`Send`) and `helper.StreamConsumerService[T]` (`Register`/`Publish`) follow the same shape; `WithMarshaler`/`WithUnmarshaler` change the codec. Declare what a module calls with `ConsumeServices()` (see [ServiceConsumerModule](../api/module.md#serviceconsumermodule)) and the framework checks it at startup. The [Module Boundaries Guide](../guides/module-boundaries.md) covers the full contract/ports/adapters layout, the runtime boundary report and the `monotest` harness.
-
-The patterns below use contracts where one exists. Each also has a raw, string-based form (`container.Register*` / `Get*`, `helper.CallRequestReplyService`, `helper.SendQueueGroupService`, `helper.PublishStreamConsumerService`), documented in the [ServiceContainer API](../api/container.md).
-
-### Declaring Service Dependencies
-
-When Module B uses a service from Module A, Module B must:
-
-1. **Declare the dependency** in `Dependencies()`:
-
-```go
-func (m *OrderModule) Dependencies() []string {
-    return []string{"payment", "inventory"}  // Depends on payment and inventory modules
-}
-```
-
-2. **Receive the dependency's ServiceContainer** via `SetDependencyServiceContainer()`:
-
-```go
-func (m *OrderModule) SetDependencyServiceContainer(dep string, container mono.ServiceContainer) {
-    switch dep {
-    case "payment":
-        m.paymentContainer = container
-    case "inventory":
-        m.inventoryContainer = container
-    }
-}
-```
-
-3. **Use the service** through that container, as shown in each pattern below.
-
----
-
-### Pattern 1: Channel Services
-
-Direct in-process communication using Go channels.
-
-#### When to Use
-
-- Need highest performance (microsecond latency)
-- Communication is within the same process
-- No distribution needed
-- High message throughput
-
-#### Example
-
-Channel services have no typed contract.
-
-**Service Provider (Registration)**:
-
-```go
-func (m *AnalyticsModule) RegisterServices(container mono.ServiceContainer) error {
-    // Create the bidirectional channels
-    in := make(chan *mono.Msg, 100)
-    out := make(chan *mono.Msg, 100)
-
-    // Start handler goroutine
-    go m.processEvents(in, out)
-
-    // Register the channel service
-    return container.RegisterChannelService("events", in, out)
-}
-
-func (m *AnalyticsModule) processEvents(in <-chan *mono.Msg, out chan<- *mono.Msg) {
-    for msg := range in {
-        // Process the message, then reply
-        out <- msg
-    }
-}
-```
-
-**Service Consumer (Usage)**:
-
-```go
-// Get the channel
-in, out, err := container.GetChannelService("events", m.Name())
-if err != nil {
-    return err
-}
-
-// Send event
-msg := &mono.Msg{Data: []byte(`{"type":"click","data":"button-1"}`)}
-in <- msg
-
-// Receive response
-response := <-out
-```
-
-#### Characteristics
-
-- ✓ Lowest latency
-- ✓ Highest throughput
-- ✓ Shared memory (be careful with mutation)
-- ✗ No distribution (same process only)
-- ✗ No persistence
-- ✗ No acknowledgment
-
----
-
-### Pattern 2: Request-Reply Services
-
-Synchronous service calls with immediate response.
-
-#### When to Use
-
-- Need synchronous request-response pattern
-- Caller needs immediate feedback
-- Response data is required for next step
-- Service calls within same system
-
-#### Example
-
-**Contract**:
-
-```go
-// payment/contract/contract.go
-var ProcessPayment = helper.RequestReplyService[PaymentRequest, PaymentResponse]("payment", "process-payment")
-```
-
-**Service Provider (Registration)**:
-
-```go
-func (m *PaymentModule) RegisterServices(container mono.ServiceContainer) error {
-    return contract.ProcessPayment.Register(container, m.handleProcessPayment)
-}
-
-func (m *PaymentModule) handleProcessPayment(ctx context.Context, req contract.PaymentRequest, msg *mono.Msg) (contract.PaymentResponse, error) {
-    // Process payment
-    if req.Amount <= 0 {
-        return contract.PaymentResponse{}, fmt.Errorf("invalid amount")
-    }
-    return contract.PaymentResponse{TransactionID: "TXN-001"}, nil
-}
-```
-
-**Service Consumer (Usage)**:
-
-```go
-// Call the payment service using the dependency's ServiceContainer
-response, err := paymentcontract.ProcessPayment.Call(ctx, m.paymentContainer,
-    paymentcontract.PaymentRequest{Amount: 100.00})
-if err != nil {
-    return err
-}
-fmt.Printf("Transaction: %s\n", response.TransactionID)
-```
-
-#### Characteristics
-
-- ✓ Synchronous (caller waits for response)
-- ✓ Type-safe with generics
-- ✓ Error propagation back to caller
-- ✓ Good latency (~1ms over NATS)
-- ✓ Handlers run concurrently on a bounded worker pool (one slow call does not delay the others)
-- ✗ No persistence
-- ✗ Caller blocked waiting for response
-
-#### Concurrency
-
-Each service runs its handler on a bounded worker pool per instance. By default up to `runtime.GOMAXPROCS(0) * 4` requests are handled at once; when the pool and its pending queue are full, further requests fail fast with `ErrServiceOverloaded` so the caller can retry on another instance. Tune per service, or app-wide with `mono.WithDefaultServiceConcurrency(n)`:
-
-```go
-contract.ProcessPayment.Register(container, m.handleProcessPayment,
-    mono.WithMaxConcurrency(32), // handlers running at once
-    mono.WithMaxPending(128),    // requests waiting for a worker
-)
-```
-
-See [Handler Concurrency](../api/container.md#handler-concurrency-worker-pools).
-
----
-
-### Pattern 3: Queue Group Services
-
-Load-balanced asynchronous processing.
-
-#### When to Use
-
-- Fire-and-forget async work
-- Want to distribute load across instances
-- No response needed from worker
-- Horizontal scaling needed
-
-#### Example
-
-**Contract**:
-
-```go
-// email/contract/contract.go
-var SendEmail = helper.QueueGroupService[EmailRequest]("email", "send-email")
-```
-
-**Service Provider (Registration)**:
-
-```go
-import "github.com/go-monolith/mono/pkg/types"
-
-func (m *EmailModule) RegisterServices(container mono.ServiceContainer) error {
-    return contract.SendEmail.Register(container,
-        types.TypedQGHP[contract.EmailRequest]{QueueGroup: "email-workers", Handler: m.handleSendEmail},
-    )
-}
-
-func (m *EmailModule) handleSendEmail(ctx context.Context, req contract.EmailRequest, msg *mono.Msg) error {
-    // Send email (fire-and-forget)
-    return m.sendEmail(ctx, &req)
-}
-```
-
-**Service Consumer (Usage)**:
-
-```go
-// Send message to queue group (no response expected)
-err := emailcontract.SendEmail.Send(ctx, m.emailContainer, emailcontract.EmailRequest{
-    To:      "user@example.com",
-    Subject: "Welcome",
-    Body:    "Welcome to our app!",
-})
-if err != nil {
-    // Not accepted: no worker online, overloaded, or timed out
-    return err
-}
-// Continue immediately (don't wait for email)
-```
-
-#### Characteristics
-
-- ✓ Asynchronous (caller continues immediately)
-- ✓ Load-balanced (multiple workers)
-- ✓ Horizontal scalability
-- ✓ Good latency (message queued quickly)
-- ✓ Serial and in order by default; can opt in to a bounded worker pool per queue group
-- ✗ No response (fire-and-forget): the framework ACKs each message automatically once it is accepted, before the handler runs, and the handler's result never reaches the sender
-- ✗ No persistence
-- ✗ Error handling limited (worker processes independently)
-
-#### Concurrency and Ordering
-
-Messages of one queue group are handled one at a time, in arrival order, by default. A handler whose messages are independent can opt in to concurrency on its pair:
-
-```go
-container.RegisterQueueGroupService("send-notification",
-    mono.QGHP{
-        QueueGroup: "notification-workers",
-        Handler:    m.handleNotification,
-        Options:    mono.ServiceOptions{MaxConcurrency: 16},
-    },
-)
-```
-
-When the pool and its pending queue are full, `Send` in ACK mode returns `ErrServiceOverloaded` (the message was not accepted); a send in optimistic publish mode is held back until a slot frees instead of being dropped. A service with several queue groups delivers every message to every group: `Send` returns `nil` when any group accepted it and `ErrServiceOverloaded` only when every group rejected it; a group that rejected it does not handle it and logs a warning. See [Handler Concurrency](../api/container.md#handler-concurrency-worker-pools) and [RegisterQueueGroupService](../api/container.md#registerqueuegroupservice).
-
----
-
-### Pattern 4: Stream Consumer Services
-
-Durable message processing with JetStream.
-
-#### When to Use
-
-- Message loss is unacceptable
-- Need message persistence
-- Require at-least-once delivery
-- Need to replay messages
-- Batch processing needed
-
-#### Example
-
-**Contract**:
-
-```go
-// archive/contract/contract.go
-var ArchiveOrder = helper.StreamConsumerService[ArchiveRequest]("archive", "archive-order")
-```
-
-**Service Provider (Registration)**:
-
-```go
-func (m *ArchiveModule) RegisterServices(container mono.ServiceContainer) error {
-    return contract.ArchiveOrder.Register(container,
-        mono.StreamConsumerConfig{
-            Stream: mono.StreamConfig{Name: "archive-orders"},
-            Fetch:  mono.FetchConfig{BatchSize: 100, Timeout: 10 * time.Second},
-        },
-        m.handleArchiveOrders,
-    )
-}
-
-// The handler receives a batch and acknowledges each message itself.
-func (m *ArchiveModule) handleArchiveOrders(ctx context.Context, reqs []contract.ArchiveRequest, msgs []*mono.Msg) error {
-    for i, req := range reqs {
-        if err := m.archive(ctx, &req); err != nil {
-            msgs[i].Nak() // Negative acknowledgment (retry later)
-            continue
-        }
-        msgs[i].Ack() // Positive acknowledgment (message processed)
-    }
-    return nil
-}
-```
-
-A message that fails to decode is left out of the batch and redelivered after `AckWait` until `MaxDeliver`. To take it out at once and keep a copy, set `DeadLetter: &types.DeadLetterConfig{TerminateUndecodable: true}` (see [Dead Letters](../api/container.md#dead-letters)).
-
-**Service Consumer (Publishing)**:
-
-```go
-// Publish to stream (persisted in JetStream)
-ack, err := archivecontract.ArchiveOrder.Publish(ctx, m.archiveContainer,
-    archivecontract.ArchiveRequest{OrderID: "ORD-001"},
-    helper.WithMsgID("archive-ORD-001"), // optional: makes a retry safe
-)
-if err != nil {
-    return err
-}
-fmt.Printf("Stored in %s at sequence %d\n", ack.Stream(), ack.Sequence())
-```
-
-#### Characteristics
-
-- ✓ Durable (messages persisted in JetStream)
-- ✓ At-least-once delivery
-- ✓ Message replay capability
-- ✓ Batch processing
-- ✓ Explicit acknowledgment
-- ✗ Slightly higher latency (persistence overhead)
-- ✗ JetStream persistence needed
-- ✗ More complex setup
-
----
-
-### Pattern 5: Cron Services
-
-Periodic work driven by a **server-side** cron schedule (NATS JetStream message scheduler, nats-server v2.14+).
-
-- The schedule lives on the server, so in a multi-node cluster **exactly one** message fires per occurrence — no client-side ticker and no leader election.
-- Each occurrence is delivered through a durable pull consumer with explicit acknowledgement (at-least-once).
-
-#### When to Use
-
-- Recurring/periodic work: nightly rollups, cache warmups, heartbeat emits, downsampling
-- You need a single fire per occurrence across a cluster (no double-firing)
-- You want the schedule to survive restarts and be managed declaratively in code
-
-> Requires JetStream (`WithJetStreamStorageDir(...)`). Registering a cron service without JetStream fails fast at startup.
-
-#### Example
-
-Cron has **no consumer side** — it is driven entirely by the server-side schedule, so there is nothing to retrieve or publish. A module just registers the service:
-
-```go
-func (m *ReportModule) RegisterServices(container mono.ServiceContainer) error {
-    return container.RegisterCronService(
-        "nightly-rollup",
-        mono.CronServiceConfig{
-            Schedule: "@daily",                     // cron, alias, or "@every 5m"
-            Payload:  []byte(`{"job":"rollup"}`),   // static payload delivered each tick
-        },
-        m.handleRollup,
-    )
-}
-
-// Acknowledgement is owned by the framework: return nil to Ack the occurrence,
-// or a non-nil error to Nak it (redelivered up to MaxDeliver). Do NOT call
-// msg.Ack()/Nak() yourself.
-func (m *ReportModule) handleRollup(ctx context.Context, msg *mono.Msg) error {
-    if err := m.runRollup(ctx, msg.Data); err != nil {
-        return err // framework Naks -> redelivery
-    }
-    return nil // framework Acks
-}
-```
-
-#### Schedule Formats
-
-| Form | Example | Notes |
-|------|---------|-------|
-| Cron expression | `"0 0 * * *"` (= daily at midnight) | Standard five-field or six-field **seconds-first** form; five-field expressions are normalized by prepending a `"0"` seconds field. Supports an optional `TimeZone` (IANA) |
-| Named alias | `"@daily"`, `"@hourly"`, `"@weekly"` | Convenience aliases |
-| Interval | `"@every 5m"` | Minimum 1s; `TimeZone` not applicable |
-
-Additional `CronServiceConfig` options: `TimeZone` (cron expressions only), `TTL` (per-occurrence message TTL, ≥1s), `SourceSubject` (deliver the last message seen on a subject instead of a static `Payload` — mutually exclusive with `Payload`), and `Deprecated` (see below). All fields are listed in the [ServiceContainer API](../api/container.md#registercronservice).
-
-#### Updating and Retiring a Schedule
-
-- **Update**: change `Schedule`/`Payload`/`TimeZone`/`TTL` and redeploy — the schedule is overwritten in place (rollup by subject). A schedule that did not change is not published again, so the interval of an `@every` schedule runs on across restarts (since v0.2.20).
-- **Retire (two-phase, revertible)**: set `Deprecated: true` and deploy — the framework purges the server-side schedule and does not start the consumer, while keeping the registration code. In a later release, delete the `RegisterCronService` call.
-- Removing the call without first deprecating leaves an orphaned durable schedule; the framework logs a warning on startup when it detects one.
-
-```go
-container.RegisterCronService("nightly-rollup", mono.CronServiceConfig{
-    Schedule:   "@daily",
-    Payload:    []byte(`{"job":"rollup"}`),
-    Deprecated: true, // stop the schedule on deploy, keep the code (set back to false to re-arm)
-}, m.handleRollup)
-```
-
-#### Characteristics
-
-- ✓ Server-side schedule: single fire per occurrence across a cluster
-- ✓ Durable, at-least-once delivery with framework-owned ack (Ack on nil, Nak on error/panic)
-- ✓ Idempotent updates; survives restarts
-- ✓ Safe two-phase retirement via `Deprecated`
-- ✗ Requires JetStream and nats-server v2.14+
-- ✗ Not wrapped by the middleware chain (access-log, audit, request-id)
-
----
-
-## Part 2: Event Communication Patterns
-
-Event communication enables **loose coupling** between modules. Emitters declare events they publish; any interested module can consume them **without creating a dependency**.
-
-### Event Pattern Comparison
-
-| Pattern | Durability | Use Case | Acknowledgment | Message Loss Risk |
-|---------|-----------|----------|----------------|-------------------|
-| **EventConsumer** | None (NATS Core) | Pub/Sub, real-time notifications | No | ⚠️ Yes (fire-and-forget) |
-| **EventStreamConsumer** | JetStream | Event-Driven Architecture (EDA) | Yes (Ack/Nak) | No (persisted) |
-
-### How Event Communication Works
-
-```
-┌───────────────────────────────────────────────────────────────────────────┐
-│                        Event Communication Flow                           │
-├───────────────────────────────────────────────────────────────────────────┤
-│                                                                           │
-│  ┌────────────────┐                                                       │
-│  │  OrderModule   │                                                       │
-│  │  (Emitter)     │                                                       │
-│  └───────┬────────┘                                                       │
-│          │                                                                │
-│          │ 1. EmitEvents() → declares OrderCreatedV1                      │
-│          │                                                                │
-│          ▼                                                                │
-│  ┌────────────────┐                                                       │
-│  │  EventRegistry │  ← Framework manages event catalog                    │
-│  └───────┬────────┘                                                       │
-│          │                                                                │
-│          │ 2. Consumer modules discover via GetEventByName()              │
-│          │                                                                │
-│          ├─────────────────────────┬─────────────────────────┐            │
-│          ▼                         ▼                         ▼            │
-│  ┌──────────────┐          ┌──────────────┐          ┌──────────────┐     │
-│  │Notification  │          │  Analytics   │          │    Audit     │     │
-│  │Module (Cons.)│          │Module (Cons.)│          │Module (Cons.)│     │
-│  └──────────────┘          └──────────────┘          └──────────────┘     │
-│                                                                           │
-│  3. Each consumer registers via RegisterEventConsumers(registry)          │
-│                                                                           │
-│  Note: OrderModule doesn't know about consumers.                          │
-│        Consumers don't declare OrderModule as a dependency.               │
-│                                                                           │
-└───────────────────────────────────────────────────────────────────────────┘
-```
-
-### Declaring Events (Emitter Side)
-
-Module A declares which events it will emit. Both event patterns below use this declaration:
-
-```go
-// Define the event (typically in a shared package or the module itself)
-var OrderCreatedV1 = helper.EventDefinition[OrderCreatedEvent](
-    "order",        // Module name
-    "OrderCreated", // Event name
-    "v1",           // Version
-)
-
-// Module A implements EventEmitterModule
-func (m *OrderModule) EmitEvents() []mono.BaseEventDefinition {
-    return []mono.BaseEventDefinition{
-        OrderCreatedV1.ToBase(),
-        OrderShippedV1.ToBase(),
-    }
-}
-```
-
-### Consuming Events (Consumer Side)
-
-Any module can consume events **without declaring a dependency**: it discovers the event in the registry and registers a handler, as shown in each pattern below.
-
----
-
-### Pattern 6: EventConsumer (NATS Core)
-
-Fire-and-forget event consumption via standard NATS subscriptions.
-
-#### When to Use
-
-- Real-time notifications
-- Events where occasional message loss is acceptable
-- Low-latency pub/sub scenarios
-- Simple broadcast patterns
-
-#### Example
-
-**Emitter Module** (declared as in [Declaring Events](#declaring-events-emitter-side)):
-
-```go
-// Publish event (fire-and-forget)
-err := OrderCreatedV1.Publish(m.eventBus, OrderCreatedEvent{
-    OrderID: "ORD-001",
-    Amount:  99.99,
-}, nil)
-```
-
-**Consumer Module**:
-
-```go
-func (m *NotificationModule) RegisterEventConsumers(registry mono.EventRegistry) error {
-    eventDef, ok := registry.GetEventByName("OrderCreated", "v1", "order")
-    if !ok {
-        return fmt.Errorf("event not found")
-    }
-
-    // Register with optional queue group for load balancing
-    return registry.RegisterEventConsumer(
-        eventDef,
-        m.handleOrderCreated,
-        m,
-        "notification-workers",  // Optional: queue group for load balancing
-    )
-}
-
-func (m *NotificationModule) handleOrderCreated(ctx context.Context, msg *mono.Msg) error {
-    var event OrderCreatedEvent
-    if err := json.Unmarshal(msg.Data, &event); err != nil {
-        return err
-    }
-    return m.sendEmail(ctx, event.OrderID)
-}
-```
-
-#### Characteristics
-
-- ✓ Low latency
-- ✓ Simple setup
-- ✓ Broadcast to multiple consumers
-- ✓ Queue groups for load balancing
-- ✓ No dependency on emitter module
-- ✗ **⚠️ Message loss risk** if no consumer is available
-- ✗ No persistence (fire-and-forget)
-- ✗ No acknowledgment mechanism
-- ✗ No replay capability
-
----
-
-### Pattern 7: EventStreamConsumer (JetStream)
-
-Durable event consumption via JetStream pull consumers.
-
-#### When to Use
-
-- Event-Driven Architecture (EDA) patterns
-- Message loss is unacceptable
-- Need at-least-once delivery guarantee
-- Require event replay capability
-- Batch processing of events
-- Critical business events (payments, orders, audits)
-
-#### Example
-
-**Emitter Module** (declared as in [Declaring Events](#declaring-events-emitter-side)):
-
-```go
-// Publish to JetStream (persisted)
-ack, err := OrderCreatedV1.EventStreamPublish(ctx, m.eventBus, OrderCreatedEvent{
-    OrderID: "ORD-001",
-    Amount:  99.99,
-}, nil)
-if err != nil {
-    return err
-}
-fmt.Printf("Published with sequence: %d\n", ack.Sequence())
-```
-
-**Consumer Module**:
-
-```go
-func (m *AuditModule) RegisterEventConsumers(registry mono.EventRegistry) error {
-    eventDef, ok := registry.GetEventByName("OrderCreated", "v1", "order")
-    if !ok {
-        return fmt.Errorf("event not found")
-    }
-
-    config := mono.StreamConsumerConfig{
-        Stream: mono.StreamConfig{
-            Name:      "audit-order-events",
-            Retention: mono.WorkQueuePolicy,
-        },
-        Fetch: mono.FetchConfig{
-            BatchSize: 10,
-            Timeout:   5 * time.Second,
-        },
-    }
-
-    return registry.RegisterEventStreamConsumer(
-        eventDef,
-        config,
-        m.handleOrderEvents,
-        m,
-    )
-}
-
-func (m *AuditModule) handleOrderEvents(ctx context.Context, msgs []*mono.Msg) error {
-    for _, msg := range msgs {
-        var event OrderCreatedEvent
-        if err := json.Unmarshal(msg.Data, &event); err != nil {
-            msg.Nak()  // Retry later
-            continue
-        }
-
-        if err := m.auditLog(ctx, event); err != nil {
-            msg.NakWithDelay(5 * time.Second)  // Retry with delay
-            continue
-        }
-
-        msg.Ack()  // Successfully processed
-    }
-    return nil
-}
-```
-
-#### Characteristics
-
-- ✓ Durable (messages persisted in JetStream)
-- ✓ At-least-once delivery guarantee
-- ✓ Explicit acknowledgment (Ack/Nak)
-- ✓ Event replay capability
-- ✓ Batch processing support
-- ✓ No dependency on emitter module
-- ✗ Slightly higher latency (persistence overhead)
-- ✗ More complex setup
-- ✗ Requires JetStream configuration
-
----
+| Pattern | Stored on disk | Delivery | Use it for | Page |
+|---------|----------------|----------|------------|------|
+| **Event Consumer** | No | At most once | Live updates, notifications | [Event Consumers (NATS Core)](consumers/event-consumer.md) |
+| **Event Stream Consumer** | Yes | At least once | Events nobody may miss | [Event Stream Consumers (JetStream)](consumers/event-stream-consumer.md) |
 
 ## Choosing the Right Pattern
 
-### Decision Tree
-
 ```
-┌─ Does the caller know which module does the work?
-│  ├─ YES → Use Service Communication (Part 1)
-│  │  ├─ Periodic / scheduled work? → Cron
-│  │  ├─ Need a response? → Request-Reply
-│  │  │  └─ Same process and need highest performance? → Channel
-│  │  └─ No response needed (fire-and-forget)?
-│  │     ├─ Need durability? → Stream Consumer
-│  │     └─ Otherwise → Queue Group
-│  │
-│  └─ NO (announce that something happened) → Use Event Communication (Part 2)
-│     ├─ Message loss acceptable? → EventConsumer
-│     └─ Message loss unacceptable? → EventStreamConsumer
-
-Additional considerations:
-├─ One consumer, specific work → Service Communication
-├─ Many consumers, broadcast → Event Communication
-├─ Module coupling needed → Service Communication
-└─ Loose coupling preferred → Event Communication
+Does the caller know which module does the work?
+│
+├── YES → a service
+│   ├── Caller needs the answer?            → Request-Reply
+│   │     (same process, microseconds matter → Channel)
+│   └── No answer needed
+│       ├── Must survive a crash?           → Stream Consumer
+│       └── Otherwise                       → Queue Group
+│
+└── NO, it only announces what happened → an event
+    ├── An event may be lost?               → Event Consumer
+    └── Every event must be handled?        → Event Stream Consumer
 ```
 
-### Quick Reference
+### Examples
 
 | Scenario | Pattern | Dependency |
 |----------|---------|------------|
-| Payment processing (need response) | Request-Reply | Yes |
-| Email sending (fire-and-forget) | Queue Group | Yes |
-| Order created notification | EventConsumer | No |
-| Audit trail for compliance | EventStreamConsumer | No |
-| High-throughput analytics | Channel | Yes |
-| Inventory updates (durable) | Stream Consumer | Yes |
-| Nightly rollup (scheduled) | Cron | Yes |
+| Charge a card and use the result | Request-Reply | Yes |
+| Send a welcome email | Queue Group | Yes |
+| Archive every order, without losing one | Stream Consumer | Yes |
+| Remind a customer in 15 minutes | Stream Consumer with a [delayed message](services/stream-consumer.md#delayed-messages) | Yes |
+| Feed clicks to an in-process analytics module | Channel | Yes |
+| Show "order created" in a live dashboard | Event Consumer | No |
+| Keep an audit trail of every order | Event Stream Consumer | No |
 
----
+## Who Acknowledges a Message
+
+The patterns differ in who confirms that a message was handled, which decides what happens when a handler fails:
+
+| Pattern | Acknowledged by | When the handler fails |
+|---------|-----------------|------------------------|
+| Request-Reply | The framework: the reply | The caller gets the error |
+| Queue Group | The framework, before the handler runs | Logged; not retried |
+| Stream Consumer | Your handler (`msg.Ack()`) | Delivered again |
+| Channel | Nobody | The provider decides |
+| Event Consumer | Nobody | Logged; not retried |
+| Event Stream Consumer | Your handler (`msg.Ack()`) | Delivered again |
+
+The full table is in the [ServiceContainer API](../api/container.md#who-acknowledges-a-message).
 
 ## Performance Characteristics
 
 Indicative latencies (not benchmarked by this project; actual figures depend on message size, load and configuration):
 
-| Pattern | Latency | Durability |
-|---------|---------|------------|
-| Channel | ~1µs (in-process) | None |
-| Request-Reply | ~1ms | None |
-| Queue Group | ~1ms | None |
-| Stream Consumer | higher (persistence) | JetStream |
-| Cron | schedule-driven | JetStream |
-| EventConsumer | ~1ms | None |
-| EventStreamConsumer | higher (persistence) | JetStream |
-
----
+| Pattern | Latency | Stored on disk |
+|---------|---------|----------------|
+| Channel | ~1µs (in-process) | No |
+| Request-Reply | ~1ms | No |
+| Queue Group | ~1ms | No |
+| Stream Consumer | higher (persistence) | Yes |
+| Event Consumer | ~1ms | No |
+| Event Stream Consumer | higher (persistence) | Yes |
 
 ## Subject Naming Conventions
 
-The framework enforces consistent naming:
+Every service and event has a NATS subject, which the framework computes:
 
-**Service Subjects**: `services.<module>.<service>`
-- Example: `services.payment.process-payment`
-- Framework computes automatically (no wildcards)
+| Kind | Subject | Example |
+|------|---------|---------|
+| Service | `services.<module>.<service>` | `services.payment.process-payment` |
+| Event | `events.<module>.<version>.<event-name>` (name in kebab-case) | `events.order.v1.order-created` |
+| Reserved | `_mono.*` | Internal use only |
 
-**Event Subjects**: `events.<module>.<version>.<event-name>` by default (name in kebab-case)
-- Example: `events.order.v1.order-created`
-- A custom subject is allowed if it is kebab-case and contains the version token. Wildcards are not allowed in definitions, only in subscriptions
-
-**Reserved**: `_mono.*` (internal use only)
-
----
-
-## Complete Example
-
-See the [multi-module example](../../../examples/multi-module/README.md) for a complete implementation using all communication patterns.
+An event may have a custom subject if it is kebab-case and contains the version token. Wildcards are allowed in subscriptions, not in definitions.
 
 ## Next Steps
 
-- Explore [Module Examples](../../../examples/multi-module/README.md)
-- Learn about [Framework Architecture](architecture.md)
-- Review [Core Concepts Overview](README.md)
-
----
-
-Now you understand all communication patterns! Next: [Framework Architecture](architecture.md).
+- [Services](services/README.md) and [Event Consumers](consumers/README.md), with a page per pattern
+- [Module Boundaries Guide](../guides/module-boundaries.md), for contracts and how the framework checks them
+- [Architecture](architecture.md), for how the pieces fit together
+- The [multi-module example](../../../examples/multi-module/README.md), a complete application

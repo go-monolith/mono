@@ -71,7 +71,9 @@ func StreamConsumerService[T any](moduleName, serviceName string) StreamConsumer
 - The constructors panic on a module or service name that is not kebab-case.
 - `Register` records the contract in `ServiceEntry.Contract`. It returns `ErrServiceContractMismatch` when the container belongs to a different module than the contract names.
 
-**Message IDs.** `Publish` (and `helper.PublishStreamConsumerService`) accept `helper.WithMsgID(id)`, which sends the JetStream message ID header (`Nats-Msg-Id`, available as `helper.MsgIDHeader`, for example to set it yourself on a `PublishMsg`).
+### Message IDs
+
+`Publish` (and `helper.PublishStreamConsumerService`) accept `helper.WithMsgID(id)`, which sends the JetStream message ID header (`Nats-Msg-Id`, available as `helper.MsgIDHeader`, for example to set it yourself on a `PublishMsg`).
 
 - The stream stores an ID once within its duplicate window (`StreamConfig.Duplicates`, 2 minutes when zero) and acknowledges a repeat with `Duplicate() == true` and the sequence of the stored message.
 - Use it to retry a failed publish: a publish error, for example a timeout while a cluster has no quorum, does not prove that the message was not stored.
@@ -82,7 +84,9 @@ func StreamConsumerService[T any](moduleName, serviceName string) StreamConsumer
 ack, err := contract.OrderPlaced.Publish(ctx, services, event, helper.WithMsgID("order-"+event.OrderID))
 ```
 
-**Delayed messages.** `helper.WithDelay(d)` and `helper.WithDeliverAt(t)` have the message delivered to the service later: a reminder, a payment timeout, the next step of a long process. The server keeps it until then, so it survives a restart, and one instance gets it.
+### Delayed Messages
+
+`helper.WithDelay(d)` and `helper.WithDeliverAt(t)` have the message delivered to the service later: a reminder, a payment timeout, the next step of a long process. The server keeps it until then, so it survives a restart, and one instance gets it.
 
 ```go
 // Provider: opt in on the registration
@@ -109,7 +113,9 @@ if errors.Is(err, monoerrors.ErrDelayedMessageNotFound) {
 - **Subjects:** a waiting message is stored on `mono.delayed.<module>.<service>.<id>`, which the framework adds to the stream. The consumer is filtered on its registration's `Subjects`, unless it has a filter of its own. On a stream shared by several registrations, all must set `Stream.AllowMsgSchedules` (or `DelayedPublish`), and none may use interest retention or receive these subjects; otherwise `Start` fails. Module boundaries treat these subjects like the service's own.
 - **Stream consumer services only:** an event stream consumer with `DelayedPublish` is rejected. `monotest` has no JetStream, so test delayed publishing with a real application.
 
-**Several messages, all or none.** `helper.PublishBatch` stores a group of events and service messages in one stream, or none of them:
+### Atomic Batches
+
+`helper.PublishBatch` stores a group of events and service messages in one stream, or none of them:
 
 ```go
 // Every registration on the stream
@@ -373,7 +379,7 @@ The handler acknowledges each message itself, using `Ack()`, `Nak()`, `NakWithDe
 - `Stream` (`mono.StreamConfig`): `Name` is required. `Subjects` default to `services.<module>.<service>` and `services.<module>.<service>.>`; `Retention` defaults to limits and `Storage` to file. The storage type, and whether the retention is work-queue, cannot be changed once the stream exists: see [Changing a Stream's Storage Type or Retention](#changing-a-streams-storage-type-or-retention).
 - `Consumer` (`mono.ConsumerConfig`): `AckPolicy` defaults to explicit, `AckWait` to 30s and `MaxDeliver` to 3.
 - `Fetch` (`mono.FetchConfig{BatchSize, Timeout}`): defaults 10 messages and 5s.
-- `DelayedPublish` (`bool`): allows `helper.WithDelay` and `helper.WithDeliverAt` on publishes to the service. See [Delayed messages](#typed-service-contracts).
+- `DelayedPublish` (`bool`): allows `helper.WithDelay` and `helper.WithDeliverAt` on publishes to the service. See [Delayed Messages](#delayed-messages).
 - `DeadLetter` (`*types.DeadLetterConfig`): keeps the messages given up on after `MaxDeliver`; nil by default. See [Dead Letters](#dead-letters).
 
 - `Delivery` (`types.DeliveryMode`): `types.DeliveryShared` (default) or `types.DeliveryPinned`. See [One Active Instance](#one-active-instance).
@@ -393,6 +399,7 @@ config := mono.StreamConsumerConfig{
 It works for stream consumer services and event stream consumers. Cron services deliver one occurrence at a time already.
 
 - **Hand-over:** when the active instance stops, a standby takes over at once. When it dies, one takes over within `Consumer.PinnedTTL`: 30 seconds by default, or twice `Fetch.Timeout` if that is more. It must be at least a second longer than `Fetch.Timeout`. A consumer whose handler outlasts the drain budget at `Stop` is not handed over, so that no two instances handle messages at once; a standby then waits for `PinnedTTL`.
+- **A message on its way to the instance that died** is delivered again only after `AckWait` (30 seconds by default), like any unacknowledged message, and nothing else is delivered before it. A take-over can therefore take up to `AckWait` rather than `PinnedTTL`; lower `Consumer.AckWait` if that is too long.
 - **Long handlers** do not lose their place: the framework keeps the instance active while its handler runs. `AckWait` still applies, so a message not acknowledged in time is delivered again; give it enough time for a whole batch.
 - **Use `BatchSize: 1` where order must survive failures.** The next message is then delivered only after the previous one was acknowledged, or given up after `MaxDeliver`. With a larger batch, a message the handler does not acknowledge comes back after later ones, a clean stop can do the same to messages fetched while it began, and an instance cut off from the server can still be working on its batch when another one takes over. A message returned at a stop counts as a delivery, so with `MaxDeliver: 1` it is given up.
 - **Managed settings:** `Consumer.MaxAckPending` is set to `Fetch.BatchSize`. Another value, an `AckPolicy` other than explicit, or a `MaxRequestBatch` makes `Start` fail with `ErrInvalidConfiguration`.
