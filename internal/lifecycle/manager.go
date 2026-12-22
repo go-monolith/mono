@@ -87,6 +87,14 @@ type LifecycleManager interface {
 	// SubscriptionStats returns a snapshot of every pooled subscription.
 	SubscriptionStats() []types.SubscriptionStats
 
+	// StreamConsumerStats returns a snapshot of every pull consumer, with one
+	// JetStream request each, within StatsTimeout.
+	StreamConsumerStats(ctx context.Context) []types.StreamConsumerStats
+
+	// StreamHealth returns a snapshot of every stream the pull consumers read
+	// from, with one JetStream request each, within StatsTimeout.
+	StreamHealth(ctx context.Context) []types.StreamHealth
+
 	// SetServiceDiscovery enables the NATS services protocol responders for
 	// request-reply services; nil disables them. Must be called before Start.
 	SetServiceDiscovery(cfg *types.ServiceDiscoveryConfig)

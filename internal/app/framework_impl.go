@@ -594,6 +594,30 @@ func (fw *frameworkApplication) SubscriptionStats() []types.SubscriptionStats {
 	return fw.lifecycleManager.SubscriptionStats()
 }
 
+// StreamConsumerStats returns a snapshot of every pull consumer. It returns
+// nil unless the application is running.
+func (fw *frameworkApplication) StreamConsumerStats(ctx context.Context) []types.StreamConsumerStats {
+	if !fw.isRunning() {
+		return nil
+	}
+	return fw.lifecycleManager.StreamConsumerStats(ctx)
+}
+
+// StreamHealth returns a snapshot of every stream the pull consumers read
+// from. It returns nil unless the application is running.
+func (fw *frameworkApplication) StreamHealth(ctx context.Context) []types.StreamHealth {
+	if !fw.isRunning() {
+		return nil
+	}
+	return fw.lifecycleManager.StreamHealth(ctx)
+}
+
+func (fw *frameworkApplication) isRunning() bool {
+	fw.mu.RLock()
+	defer fw.mu.RUnlock()
+	return fw.state == types.StateRunning
+}
+
 // Health aggregates health status from all framework components and modules.
 func (fw *frameworkApplication) Health(ctx context.Context) types.FrameworkHealth {
 	fw.mu.RLock()

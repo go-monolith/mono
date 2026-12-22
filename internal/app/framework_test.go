@@ -1086,6 +1086,12 @@ func (m *mockLifecycleManager) ModuleBoundaries() []types.ModuleBoundaryReport  
 func (m *mockLifecycleManager) ModuleEventBus(_ string) types.EventBus              { return nil }
 
 func (m *mockLifecycleManager) SubscriptionStats() []types.SubscriptionStats { return m.stats }
+func (m *mockLifecycleManager) StreamConsumerStats(context.Context) []types.StreamConsumerStats {
+	return []types.StreamConsumerStats{{Name: "process"}}
+}
+func (m *mockLifecycleManager) StreamHealth(context.Context) []types.StreamHealth {
+	return []types.StreamHealth{{Name: "ORDERS"}}
+}
 
 // TestStop_AppliesShutdownTimeoutWhenContextHasNoDeadline checks that Stop
 // bounds itself with the configured ShutdownTimeout when the caller passes a

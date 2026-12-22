@@ -5109,7 +5109,7 @@ func TestRunCronConsumerLoop_CtxCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
-		lm.runCronConsumerLoop(ctx, consumer, entry)
+		lm.runCronConsumerLoop(ctx, consumer, entry, &ConsumerRecord{})
 		close(done)
 	}()
 
@@ -5135,7 +5135,7 @@ func TestRunCronConsumerLoop_FetchTimeout(t *testing.T) {
 
 	done := make(chan struct{})
 	go func() {
-		lm.runCronConsumerLoop(ctx, consumer, entry)
+		lm.runCronConsumerLoop(ctx, consumer, entry, &ConsumerRecord{})
 		close(done)
 	}()
 
@@ -5161,7 +5161,7 @@ func TestRunCronConsumerLoop_DeliversTick(t *testing.T) {
 
 	done := make(chan struct{})
 	go func() {
-		lm.runCronConsumerLoop(ctx, consumer, entry)
+		lm.runCronConsumerLoop(ctx, consumer, entry, &ConsumerRecord{})
 		close(done)
 	}()
 
@@ -5194,7 +5194,7 @@ func TestRunCronConsumerLoop_NaksInFlightOnCancel(t *testing.T) {
 
 	done := make(chan struct{})
 	go func() {
-		lm.runCronConsumerLoop(ctx, consumer, entry)
+		lm.runCronConsumerLoop(ctx, consumer, entry, &ConsumerRecord{})
 		close(done)
 	}()
 

@@ -270,6 +270,9 @@ var semVerRegexp = regexp.MustCompile(`^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)
 // expired). Zero (the default) disables it. Applications that export metrics
 // should call SubscriptionStats themselves instead.
 //
+// The stats of every pull consumer (StreamConsumerStats) are logged as well, at
+// the cost of one JetStream request per consumer and interval.
+//
 // Example:
 //
 //	mono.NewMonoApplication(mono.WithSubscriptionStatsLogInterval(30*time.Second))

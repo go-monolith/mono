@@ -3,6 +3,7 @@ package lifecycle
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
@@ -33,6 +34,9 @@ type fetchErrorReporter struct {
 	lastLog    time.Time
 	failures   int // since fetching last worked
 	suppressed int // since the last logged line
+
+	// total, when set, counts every failure (StreamConsumerStats).
+	total *atomic.Int64
 
 	// lookup reads the loop's consumer from the server (see WatchConsumer);
 	// nil: the loop is not checked for a consumer that no longer exists.
@@ -149,6 +153,9 @@ func newFetchErrorReporter(logger types.Logger, msg string, fields ...any) *fetc
 // recovery) was logged less than fetchErrorLogInterval ago.
 func (r *fetchErrorReporter) failure(err error) {
 	r.failures++
+	if r.total != nil {
+		r.total.Add(1)
+	}
 	now := r.now()
 	if r.checkGone(err) {
 		r.logGone(now, err)
