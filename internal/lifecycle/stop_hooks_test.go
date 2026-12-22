@@ -121,7 +121,9 @@ func TestStop_HookPanic(t *testing.T) {
 		return event
 	})
 	module := &mockModule{name: "order"}
-	lm, _ := newBoundaryManager(t, false, bad, module)
+	// Two modules: the hook fails for each, and the sentinel must be found
+	// through the aggregated error.
+	lm, _ := newBoundaryManager(t, false, bad, module, &mockModule{name: "billing"})
 	if err := lm.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}

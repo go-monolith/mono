@@ -698,6 +698,13 @@ type streamClientContainer struct {
 	client types.StreamConsumerServiceClient
 }
 
+// Entries describes a service whose provider chose the stream's subjects.
+func (c streamClientContainer) Entries() []*types.ServiceEntry {
+	return []*types.ServiceEntry{{Name: "audit", Subject: "services.legacy.jobs", StreamConsumerConfig: &types.StreamConsumerConfig{
+		Stream: types.StreamConfig{Subjects: []string{"services.legacy.jobs", "services.legacy.*.eu", "services.old.>"}},
+	}}}
+}
+
 func (c streamClientContainer) GetStreamConsumerService(string) (types.StreamConsumerServiceClient, error) {
 	return c.client, nil
 }
@@ -713,11 +720,20 @@ func TestDependencyViewStreamPublishSubject(t *testing.T) {
 		{"services.inventory.audit", false},
 		{"services.order.own", false},
 		{"custom.stream.subject", false},
+		{"services.legacy.jobs", false},
+		{"services.legacy.jobs.eu", false},
+		{"services.old.a.b", false},
+		{"services.old", true},
+		{"services.legacy.jobs.us", true},
+		{"services.inventory.undeclared", true},
 		{"services.billing.charge", true},
 	}
 	for _, tt := range tests {
 		for _, strict := range []bool{true, false} {
 			rec := boundary.New("order", []string{"inventory"}, nil, strict, &mockLogger{})
+			if err := rec.DeclareConsumed([]types.BaseServiceDefinition{{ModuleName: "inventory", Name: "audit", Type: types.ServiceTypeStreamConsumer}}); err != nil {
+				t.Fatal(err)
+			}
 			inner := &recordingStreamClient{}
 			client, err := NewDependencyView(streamClientContainer{client: inner}, "inventory", rec).GetStreamConsumerService("audit")
 			if err != nil {

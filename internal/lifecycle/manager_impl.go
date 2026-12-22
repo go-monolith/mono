@@ -912,8 +912,10 @@ func (lm *lifecycleManager) Start(ctx context.Context) (err error) {
 		}
 	}()
 
-	// Modules started so far, for the rollback.
+	// Modules started so far, and whether the subscription setup has begun,
+	// for the rollback.
 	started := []string{}
+	subscribing := false
 
 	// A panic of module code that no step below recovers itself must not
 	// skip the rollback: it becomes the error of this Start. Deferred last,
@@ -922,6 +924,9 @@ func (lm *lifecycleManager) Start(ctx context.Context) (err error) {
 		if r := recover(); r != nil {
 			lm.logger.Error("Panic during start", "panic", r, "stack", string(debug.Stack()))
 			err = fmt.Errorf("%w: during start: %v", monoerrors.ErrModulePanic, r)
+			if subscribing {
+				lm.undoSubscriptionSetup(rollbackCtx())
+			}
 			if len(started) > 0 {
 				err = lm.rollback(rollbackCtx(), started, err)
 			}
@@ -1014,11 +1019,9 @@ func (lm *lifecycleManager) Start(ctx context.Context) (err error) {
 	// the subscriptions, pools and fetch loops created so far, so no handler
 	// keeps running against the modules the rollback is about to stop and a
 	// retried Start does not subscribe twice.
+	subscribing = true
 	if err := lm.setupNATSSubscriptions(ctx); err != nil {
-		if terr := lm.teardownNATSSubscriptions(rollbackCtx()); terr != nil {
-			lm.logger.Error("Error tearing down NATS subscriptions after failed setup", "error", terr)
-		}
-		lm.resetSubscriptionState()
+		lm.undoSubscriptionSetup(rollbackCtx())
 		return lm.rollback(rollbackCtx(), started, err)
 	}
 
@@ -1027,6 +1030,15 @@ func (lm *lifecycleManager) Start(ctx context.Context) (err error) {
 
 	lm.logger.Info("All modules started successfully")
 	return nil
+}
+
+// undoSubscriptionSetup drains and forgets what a failed setupNATSSubscriptions
+// had created.
+func (lm *lifecycleManager) undoSubscriptionSetup(ctx context.Context) {
+	if err := lm.teardownNATSSubscriptions(ctx); err != nil {
+		lm.logger.Error("Error tearing down NATS subscriptions after failed setup", "error", err)
+	}
+	lm.resetSubscriptionState()
 }
 
 // startMiddlewareModule registers the services of a middleware module and

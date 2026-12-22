@@ -677,7 +677,8 @@ func GetRemoteError(err error) (*RemoteError, bool) {
 // Error Aggregation Utilities
 
 // AggregateErrors aggregates an array of errors into a single error.
-// Returns nil if the array is empty or all errors are nil.
+// Returns nil if the array is empty or all errors are nil. errors.Is and
+// errors.As find each of the errors through the result.
 func AggregateErrors(errs []error) error {
 	var nonNilErrs []error
 	for _, err := range errs {
@@ -699,8 +700,20 @@ func AggregateErrors(errs []error) error {
 	for i, err := range nonNilErrs {
 		fmt.Fprintf(&sb, "  [%d] %v\n", i+1, err)
 	}
-	return errors.New(strings.TrimRight(sb.String(), "\n"))
+	return &aggregateError{message: strings.TrimRight(sb.String(), "\n"), errs: nonNilErrs}
 }
+
+// aggregateError is the error AggregateErrors makes of several.
+type aggregateError struct {
+	message string
+	errs    []error
+}
+
+// Error implements the error interface.
+func (e *aggregateError) Error() string { return e.message }
+
+// Unwrap returns the aggregated errors.
+func (e *aggregateError) Unwrap() []error { return e.errs }
 
 // Formatting Utilities
 

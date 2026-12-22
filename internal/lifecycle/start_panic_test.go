@@ -102,6 +102,57 @@ func TestStart_PanicRollsBack(t *testing.T) {
 	}
 }
 
+// namelessConsumerMiddleware drops the module of an event consumer while
+// enabled, on which the subscription setup panics.
+type namelessConsumerMiddleware struct {
+	mockMiddlewareModule
+	enabled bool
+}
+
+func (m *namelessConsumerMiddleware) OnEventConsumerRegistration(_ context.Context, entry types.EventConsumerEntry) types.EventConsumerEntry {
+	if m.enabled {
+		entry.Module = nil
+	}
+	return entry
+}
+
+// consumingProvider is a provider that consumes an event too.
+type consumingProvider struct{ *mockModuleWithServices }
+
+func (m consumingProvider) RegisterEventConsumers(r types.EventRegistry) error {
+	return r.RegisterEventConsumer(types.BaseEventDefinition{ModuleName: "x", Name: "Y", Version: "v1", Subject: "events.x.v1.y"},
+		func(context.Context, *types.Msg) error { return nil }, m)
+}
+
+// TestStart_PanicInSubscriptionSetupUndoesIt: the services subscribed before
+// the panic must not go on answering for stopped modules, nor be subscribed a
+// second time by a retry.
+func TestStart_PanicInSubscriptionSetupUndoesIt(t *testing.T) {
+	mw := &namelessConsumerMiddleware{mockMiddlewareModule: mockMiddlewareModule{mockModule: mockModule{name: "mw"}}, enabled: true}
+	lm, _, reg := newBareManager(t, newMockEventBus())
+	for _, m := range []types.Module{mw, consumingProvider{newProvider("inventory")}} {
+		if err := reg.Register(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := lm.Start(context.Background()); !errors.Is(err, monoerrors.ErrModulePanic) {
+		t.Fatalf("Start = %v, want ErrModulePanic", err)
+	}
+	if subs, pools := len(lm.subscriptions), len(lm.pools); subs+pools+len(lm.subRecords) != 0 {
+		t.Errorf("left after the failed Start: %d subscription owners, %d pool owners, %d records", subs, pools, len(lm.subRecords))
+	}
+	mw.enabled = false
+	if err := lm.Start(context.Background()); err != nil {
+		t.Fatalf("retried Start: %v", err)
+	}
+	if got := len(lm.SubscriptionStats()); got != 3 {
+		t.Errorf("%d subscriptions after the retry, want 3", got)
+	}
+	if err := lm.Stop(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // panickingRegistry panics when the lifecycle reads the event stream consumers,
 // after every module has started.
 type panickingRegistry struct{ types.EventRegistry }

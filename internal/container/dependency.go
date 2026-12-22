@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -231,8 +232,8 @@ func (v *dependencyView) GetStreamConsumerService(name string) (types.StreamCons
 		v.rec.Lookup(v.dependency, name, types.ServiceTypeStreamConsumer)
 		client = &scopedStreamClient{
 			StreamConsumerServiceClient: client,
-			subject:                     types.ServiceSubject(v.dependency, name),
-			rec:                         v.rec,
+			view:                        v,
+			service:                     name,
 		}
 	}
 	return client, err
@@ -244,18 +245,58 @@ func (v *dependencyView) GetStreamConsumerService(name string) (types.StreamCons
 // on the module's scoped event bus is.
 type scopedStreamClient struct {
 	types.StreamConsumerServiceClient
-	subject string // the subject of the service looked up
-	rec     *boundary.Recorder
+	view    *dependencyView
+	service string // the service looked up
 }
 
-// PublishMsg checks a subject other than the service's own and publishes msg.
+// PublishMsg checks a subject that is not the service's own and publishes msg.
 func (c *scopedStreamClient) PublishMsg(ctx context.Context, msg *types.Msg) (types.MsgPubAck, error) {
-	if msg != nil && msg.Subject != "" && msg.Subject != c.subject {
-		if err := eventbus.CheckSend(c.rec, msg.Subject); err != nil {
+	if msg != nil && msg.Subject != "" && !c.ownSubject(msg.Subject) {
+		if err := eventbus.CheckSend(c.view.rec, msg.Subject); err != nil {
 			return nil, err
 		}
 	}
 	return c.StreamConsumerServiceClient.PublishMsg(ctx, msg)
+}
+
+// ownSubject reports whether subject belongs to the service: it is the one the
+// client publishes to, or one of the subjects the provider gave the service's
+// stream, which need not be services.<module>.<service>.
+func (c *scopedStreamClient) ownSubject(subject string) bool {
+	if subject == types.ServiceSubject(c.view.dependency, c.service) {
+		return true
+	}
+	for _, entry := range c.view.inner.Entries() {
+		if entry == nil || entry.Name != c.service {
+			continue
+		}
+		if subject == entry.Subject {
+			return true
+		}
+		return entry.StreamConsumerConfig != nil &&
+			slices.ContainsFunc(entry.StreamConsumerConfig.Stream.Subjects, func(pattern string) bool {
+				return SubjectMatches(pattern, subject)
+			})
+	}
+	return false
+}
+
+// SubjectMatches reports whether the NATS subject pattern, which may contain
+// the wildcards * and >, matches subject.
+func SubjectMatches(pattern, subject string) bool {
+	want, got := strings.Split(pattern, "."), strings.Split(subject, ".")
+	for i, token := range want {
+		if i >= len(got) {
+			return false
+		}
+		if token == ">" {
+			return true
+		}
+		if token != "*" && token != got[i] {
+			return false
+		}
+	}
+	return len(want) == len(got)
 }
 
 // --- read-only introspection: delegated ----------------------------------
