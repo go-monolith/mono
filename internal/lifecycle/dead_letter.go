@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -114,6 +115,11 @@ type ConsumerRecord struct {
 	// under which the server last delivered to this instance (a string).
 	PinnedTTL time.Duration
 	pin       atomic.Value
+	handling  atomic.Bool   // a handler is running
+	released  chan struct{} // closed once this instance gave the consumer up at Stop
+	release   sync.Once
+	ended     chan struct{} // closed when the fetch loop has returned
+	end       sync.Once
 
 	HandlerErrors atomic.Int64 // handler calls that failed, panics included
 	HandlerPanics atomic.Int64
@@ -126,7 +132,10 @@ type ConsumerRecord struct {
 
 // NewConsumerRecord returns the record of one consumer.
 func NewConsumerRecord(kind, module, name, stream, consumer string, deadLetter *types.DeadLetterConfig) *ConsumerRecord {
-	return &ConsumerRecord{Kind: kind, Module: module, Name: name, Stream: stream, Consumer: consumer, DeadLetter: deadLetter}
+	return &ConsumerRecord{
+		Kind: kind, Module: module, Name: name, Stream: stream, Consumer: consumer, DeadLetter: deadLetter,
+		released: make(chan struct{}), ended: make(chan struct{}),
+	}
 }
 
 // DeadLetterSubject returns the subject the consumer's dead letters go to, or

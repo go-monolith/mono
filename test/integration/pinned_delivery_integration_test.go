@@ -292,3 +292,51 @@ func TestIntegration_PinnedDelivery_ChangedOnAnExistingConsumer(t *testing.T) {
 	handled, _, _ := run.snapshot()
 	wantSequence(t, handled, 30)
 }
+
+// Stopping the active instance under load hands over at once too: a batch it
+// was sent while stopping does not hold the standby up for AckWait.
+func TestIntegration_PinnedDelivery_HandOverUnderLoad(t *testing.T) {
+	for _, batch := range []int{1, 10} {
+		t.Run(strconv.Itoa(batch), func(t *testing.T) {
+			ext := plainExternalServer(t)
+			run := newPinnedRun()
+			start := func(name string) mono.MonoApplication {
+				return startPinned(t, ext, run, name, pinnedConfig(batch, 20*time.Second), func(msgs []*mono.Msg) error {
+					time.Sleep(3 * time.Millisecond)
+					for _, msg := range msgs {
+						if err := run.ack(name, msg); err != nil {
+							return err
+						}
+					}
+					return nil
+				})
+			}
+			lastBy := func() string {
+				_, by, _ := run.snapshot()
+				return by[len(by)-1]
+			}
+			apps := map[string]mono.MonoApplication{"0": start("0")}
+			const total = 6000
+			publishNumbers(t, apps["0"], 0, total)
+			eventually(t, "the first messages", func() bool { return run.count() > 0 })
+			// AckWait is 30s and PinnedTTL 20s: a stall would show.
+			for i := 1; i <= 15 && run.count() < total-500; i++ {
+				next := strconv.Itoa(i)
+				apps[next] = start(next)
+				active := lastBy()
+				if err := apps[active].Stop(context.Background()); err != nil {
+					t.Fatalf("Stop: %v", err)
+				}
+				waitWithin(t, 5*time.Second, func() bool { return lastBy() == next }, "stop "+next+": the standby did not take over at once")
+			}
+			waitWithin(t, 60*time.Second, func() bool { return run.count() >= total }, "not every message was handled")
+			handled, _, overlaps := run.snapshot()
+			if overlaps != 0 {
+				t.Errorf("two instances handled at once %d times", overlaps)
+			}
+			if batch == 1 {
+				wantSequence(t, handled, total)
+			}
+		})
+	}
+}

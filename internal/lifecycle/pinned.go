@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/go-monolith/mono/internal/eventbus"
 	monoerrors "github.com/go-monolith/mono/pkg/errors"
 	"github.com/go-monolith/mono/pkg/types"
 )
@@ -42,8 +44,12 @@ const (
 	// keepaliveMaxWait bounds how long a keepalive pull stays with the server.
 	keepaliveMaxWait = time.Second
 
-	// unpinTimeout bounds the hand-over of one consumer at Stop.
+	// unpinTimeout bounds the hand-over of the consumers at Stop.
 	unpinTimeout = 2 * time.Second
+
+	// releaseGrace is how long a fetch loop still takes messages after its
+	// consumer was given up.
+	releaseGrace = 100 * time.Millisecond
 )
 
 // CheckPinnedDelivery returns an error wrapping ErrInvalidConfiguration when a
@@ -119,10 +125,58 @@ func fetchOptions(record *ConsumerRecord, wait time.Duration) []jetstream.FetchO
 	return opts
 }
 
-// notePin remembers the pin id the messages were delivered under.
-func (r *ConsumerRecord) notePin(batch []*types.Msg) {
-	if r.PinnedTTL > 0 && len(batch) > 0 {
-		r.pin.Store(batch[len(batch)-1].Header.Get(headerPinID))
+// collect appends the messages of a fetch to batch until the fetch ends.
+//
+// For a pinned consumer it also ends once the instance has given the consumer
+// up: a fetch can wait long for its batch to fill, and what it holds by then
+// has to be returned while there is a connection (see returnLateBatch). What
+// the server sent before it heard of that is still on its way, for which
+// releaseGrace is allowed.
+func (r *ConsumerRecord) collect(msgs <-chan jetstream.Msg, batch []*types.Msg) []*types.Msg {
+	if r.PinnedTTL <= 0 {
+		for msg := range msgs {
+			batch = append(batch, eventbus.WrapJetStreamMsg(msg))
+		}
+		return batch
+	}
+	released := r.released
+	var grace <-chan time.Time
+	for {
+		select {
+		case msg, ok := <-msgs:
+			if !ok {
+				return batch
+			}
+			r.pin.Store(msg.Headers().Get(headerPinID))
+			batch = append(batch, eventbus.WrapJetStreamMsg(msg))
+		case <-released:
+			released, grace = nil, time.After(releaseGrace)
+		case <-grace:
+			return batch
+		}
+	}
+}
+
+// loopEnded marks the end of the record's fetch loop.
+func (r *ConsumerRecord) loopEnded() {
+	if r.ended != nil {
+		r.end.Do(func() { close(r.ended) })
+	}
+}
+
+// returnLateBatch gives a batch that was fetched after shutdown began back to
+// the server, when the consumer is pinned. As many messages as MaxAckPending
+// allows may be in it, and the server would deliver nothing to the next
+// instance until AckWait ends. A shared consumer goes on without them.
+func (lm *lifecycleManager) returnLateBatch(record *ConsumerRecord, batch []*types.Msg) {
+	if record.PinnedTTL <= 0 {
+		return
+	}
+	for _, msg := range batch {
+		if err := msg.Nak(); err != nil {
+			lm.logger.Warn("Cannot return a message fetched during shutdown: the next instance waits for its AckWait", record.fields("error", err)...)
+			return
+		}
 	}
 }
 
@@ -158,6 +212,7 @@ func (lm *lifecycleManager) keepPinned(consumer jetstream.Consumer, record *Cons
 	if record.PinnedTTL <= 0 {
 		return func() {}
 	}
+	record.handling.Store(true)
 	done := make(chan struct{})
 	go func() {
 		ticker := time.NewTicker(record.PinnedTTL / 3)
@@ -175,7 +230,10 @@ func (lm *lifecycleManager) keepPinned(consumer jetstream.Consumer, record *Cons
 			}
 		}
 	}()
-	return func() { close(done) }
+	return func() {
+		close(done)
+		record.handling.Store(false)
+	}
 }
 
 // keepalivePull sends one pull that cannot be given a message and returns the
@@ -191,31 +249,51 @@ func keepalivePull(consumer jetstream.Consumer, opts []jetstream.FetchOpt) error
 	return batch.Error()
 }
 
-// unpinConsumers gives up the pinned consumers this instance is the active one
-// of, so that another takes over at once. It is best effort: without it the
-// server waits for the TTL.
+// unpinConsumers gives up the pinned consumers at Stop, once the drain is over,
+// so that another instance takes over at once. It is best effort: without it
+// the server waits for the TTL. A consumer whose handler is still running is
+// left alone, because the next instance would handle messages beside it.
+//
+// It has a short budget of its own: the drain's may be used up by a handler of
+// another consumer. The consumers are given up at the same time.
 func (lm *lifecycleManager) unpinConsumers(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), unpinTimeout)
+	defer cancel()
+	var wg sync.WaitGroup
 	for _, record := range lm.consumers() {
-		if record.lastPin() == "" {
+		if record.PinnedTTL <= 0 {
 			continue
 		}
-		if err := lm.unpin(ctx, record); err != nil {
-			lm.logger.Warn("Cannot hand a pinned consumer over: another instance takes over after its TTL",
-				record.fields("pinned_ttl", record.PinnedTTL.String(), "error", err)...)
+		if record.handling.Load() {
+			lm.logger.Warn("Pinned consumer not handed over: its handler is still running; another instance takes over after its TTL",
+				record.fields("pinned_ttl", record.PinnedTTL.String())...)
+			continue
 		}
+		wg.Go(func() {
+			if err := lm.unpin(ctx, record); err != nil {
+				lm.logger.Warn("Cannot hand a pinned consumer over: another instance takes over after its TTL",
+					record.fields("pinned_ttl", record.PinnedTTL.String(), "error", err)...)
+			}
+			// The fetch loop now returns what it was still sent.
+			record.release.Do(func() { close(record.released) })
+			select {
+			case <-record.ended:
+			case <-ctx.Done():
+			}
+		})
 	}
+	wg.Wait()
 }
 
+// unpin removes the pin when it is this instance's.
 func (lm *lifecycleManager) unpin(ctx context.Context, record *ConsumerRecord) error {
-	ctx, cancel := context.WithTimeout(ctx, unpinTimeout)
-	defer cancel()
 	es, err := lm.statsEventStream()
 	info, err := readConsumerInfo(ctx, es, err, record)
 	if err != nil {
 		return err
 	}
-	if PinnedClient(info) != record.lastPin() {
-		return nil // another instance is active already
+	if pin := PinnedClient(info); pin == "" || pin != record.lastPin() {
+		return nil // no instance is active, or another one
 	}
 	stream, err := es.Stream(ctx, record.Stream)
 	if err != nil {

@@ -1953,12 +1953,8 @@ func (lm *lifecycleManager) teardownNATSSubscriptions(ctx context.Context) error
 	// a Fetch blocked on the server returns after at most the fetch timeout
 	// and the loop then exits without handling what it fetched.
 	loopsRunning := lm.waitInFlightHandlers(drainCtx)
-	// No fetch loop holds a message any more: hand the pinned consumers over
-	// now rather than after their TTL. With a handler still running, the next
-	// instance would handle messages beside it.
-	if loopsRunning == 0 {
-		lm.unpinConsumers(drainCtx)
-	}
+	// Hand the pinned consumers over now rather than after their TTL.
+	lm.unpinConsumers(ctx)
 
 	// Drain module by module, dependents first; modules unknown to the
 	// registry (plugins) come last, in name order for determinism.
@@ -3039,6 +3035,7 @@ func (lm *lifecycleManager) runEventStreamConsumerLoop(
 	entry types.EventStreamConsumerEntry,
 	record *ConsumerRecord,
 ) {
+	defer record.loopEnded()
 	cfg := entry.Config
 	eventName := entry.EventDef.ModuleName + "." + entry.EventDef.Name
 	consumerModule := ""
@@ -3084,10 +3081,7 @@ func (lm *lifecycleManager) runEventStreamConsumerLoop(
 
 			// Collect messages into slice with pre-allocation for better memory efficiency
 			batch := make([]*types.Msg, 0, cfg.Fetch.BatchSize)
-			for msg := range msgs.Messages() {
-				batch = append(batch, eventbus.WrapJetStreamMsg(msg))
-			}
-			record.notePin(batch)
+			batch = record.collect(msgs.Messages(), batch)
 
 			// Check for fetch errors; a failed fetch that returned nothing
 			// backs off (see runStreamConsumerLoop).
@@ -3112,6 +3106,7 @@ func (lm *lifecycleManager) runEventStreamConsumerLoop(
 			if !ok {
 				lm.logger.Info("Event stream consumer loop stopping; batch fetched after shutdown began is left for redelivery",
 					"event", eventName, "batch_size", len(batch))
+				lm.returnLateBatch(record, batch)
 				return
 			}
 			stopKeepPinned := lm.keepPinned(consumer, record, cfg.Fetch.Timeout)
@@ -3136,6 +3131,7 @@ func (lm *lifecycleManager) runStreamConsumerLoop(
 	entry *types.ServiceEntry,
 	record *ConsumerRecord,
 ) {
+	defer record.loopEnded()
 	cfg := entry.StreamConsumerConfig
 	fetchErrs := newFetchErrorReporter(lm.logger, "Fetch error", "service", entry.Name)
 	fetchErrs.WatchJetStreamConsumer(consumer)
@@ -3176,10 +3172,7 @@ func (lm *lifecycleManager) runStreamConsumerLoop(
 
 			// Collect messages into slice with pre-allocation for better memory efficiency
 			batch := make([]*types.Msg, 0, cfg.Fetch.BatchSize)
-			for msg := range msgs.Messages() {
-				batch = append(batch, eventbus.WrapJetStreamMsg(msg))
-			}
-			record.notePin(batch)
+			batch = record.collect(msgs.Messages(), batch)
 
 			// Check for fetch errors. A failed fetch that returned nothing
 			// backs off: the server may answer at once (no responders while
@@ -3208,6 +3201,7 @@ func (lm *lifecycleManager) runStreamConsumerLoop(
 			if !ok {
 				lm.logger.Info("Stream consumer loop stopping; batch fetched after shutdown began is left for redelivery",
 					"service", entry.Name, "batch_size", len(batch))
+				lm.returnLateBatch(record, batch)
 				return
 			}
 			stopKeepPinned := lm.keepPinned(consumer, record, cfg.Fetch.Timeout)
