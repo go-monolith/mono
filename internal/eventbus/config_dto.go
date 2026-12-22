@@ -54,6 +54,7 @@ func toJetStreamStreamConfig(cfg types.StreamConfig) (jetstream.StreamConfig, er
 
 		// Message scheduling / TTL (nats-server v2.14+).
 		AllowMsgSchedules:      cfg.AllowMsgSchedules,
+		AllowAtomicPublish:     cfg.AllowAtomicPublish,
 		AllowMsgTTL:            cfg.AllowMsgTTL,
 		SubjectDeleteMarkerTTL: cfg.SubjectDeleteMarkerTTL,
 	}

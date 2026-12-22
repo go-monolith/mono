@@ -482,6 +482,12 @@ type StreamConfig struct {
 	// message.
 	AllowRollup bool `json:"allow_rollup_hdrs,omitempty"`
 
+	// AllowAtomicPublish allows several messages to be stored in the stream
+	// all or none (BatchPublisher, helper.PublishBatch). It can be switched on
+	// and off on an existing stream; every registration of a shared stream must
+	// agree on it. Not allowed on a stream with a Mirror.
+	AllowAtomicPublish bool `json:"allow_atomic,omitempty"`
+
 	// AllowMsgSchedules enables server-side message schedules on the stream.
 	// When enabled, a schedule message (carrying the Nats-Schedule header) is
 	// stored under its subject and the server republishes its payload to the
