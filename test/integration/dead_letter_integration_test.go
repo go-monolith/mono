@@ -652,8 +652,8 @@ func TestIntegration_DeadLetter_AdvisoriesCapturedElsewhere(t *testing.T) {
 		t.Fatalf("create AUDIT: %v", err)
 	}
 	err := fw.Start(context.Background())
-	if !errors.Is(err, monoerrors.ErrStreamSubjectsOverlap) || !strings.Contains(err.Error(), "AUDIT") {
-		t.Fatalf("Start: %v, want ErrStreamSubjectsOverlap naming AUDIT", err)
+	if !errors.Is(err, monoerrors.ErrStreamSubjectsOverlap) || !strings.Contains(err.Error(), "AUDIT") || !strings.Contains(err.Error(), "Narrow the subjects") {
+		t.Fatalf("Start: %v, want ErrStreamSubjectsOverlap naming AUDIT and the way out", err)
 	}
 }
 
