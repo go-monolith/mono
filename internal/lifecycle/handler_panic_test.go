@@ -245,7 +245,7 @@ func TestHandlerPanic_StreamConsumerLoops(t *testing.T) {
 				StreamConsumerConfig:  &types.StreamConsumerConfig{Fetch: types.FetchConfig{BatchSize: 1, Timeout: 50 * time.Millisecond}},
 				StreamConsumerHandler: handler,
 			}
-			lm.runStreamConsumerLoop(ctx, consumer, entry)
+			lm.runStreamConsumerLoop(ctx, consumer, entry, &ConsumerRecord{})
 		}, "Handler error")
 	})
 
@@ -257,7 +257,7 @@ func TestHandlerPanic_StreamConsumerLoops(t *testing.T) {
 				Handler:  handler,
 				Module:   &mockModule{name: "consumer"},
 			}
-			lm.runEventStreamConsumerLoop(ctx, consumer, entry)
+			lm.runEventStreamConsumerLoop(ctx, consumer, entry, &ConsumerRecord{})
 		}, "Event stream consumer handler error")
 	})
 }

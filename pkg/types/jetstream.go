@@ -724,4 +724,9 @@ type StreamConsumerConfig struct {
 	// Fetch contains the fetch loop configuration for the pull consumer.
 	// Optional: defaults are applied for BatchSize (10) and Timeout (5s).
 	Fetch FetchConfig `json:"fetch"`
+
+	// DeadLetter, when set, keeps the messages the consumer gives up on after
+	// MaxDeliver deliveries (see DeadLetterConfig). When nil they are only
+	// logged and counted.
+	DeadLetter *DeadLetterConfig `json:"dead_letter,omitempty"`
 }

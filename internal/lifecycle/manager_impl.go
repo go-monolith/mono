@@ -56,6 +56,7 @@ type lifecycleManager struct {
 	defaultServiceConcurrency  int                           // MaxConcurrency for subscriptions that leave it at 0 (0 = built-in default)
 	pools                      map[string][]*workerpool.Pool // worker pools of request-reply, queue group and event consumer subscriptions, by module
 	subRecords                 []*subscriptionRecord         // every pooled subscription with its pool and counters, for SubscriptionStats
+	consumerRecords            []*ConsumerRecord             // every pull consumer with its counters
 	statsLogInterval           time.Duration                 // period of the Debug stats log (0 = off)
 	serviceDiscovery           *types.ServiceDiscoveryConfig // NATS services protocol responders (nil = off)
 	strictBoundaries           bool                          // reject boundary violations instead of recording them
@@ -420,6 +421,7 @@ func (lm *lifecycleManager) resetSubscriptionState() {
 	lm.subscriptions = make(map[string][]types.Subscription)
 	lm.pools = make(map[string][]*workerpool.Pool)
 	lm.subRecords = nil
+	lm.consumerRecords = nil
 	lm.streamConsumers = make(map[string]context.CancelFunc)
 	// inFlightHandlers is deliberately kept: a handler still running past the
 	// drain budget decrements it later, and resetting would let that
@@ -1328,6 +1330,9 @@ func (lm *lifecycleManager) setupNATSSubscriptions(ctx context.Context) error {
 		return fmt.Errorf("failed to plan stream registrations: %w", err)
 	}
 	lm.streamPlan = plan
+	if err := CheckDeadLetterSubjects(streamServices, streamEvents); err != nil {
+		return fmt.Errorf("failed to plan dead letters: %w", err)
+	}
 
 	// Track cron stream names registered this boot for best-effort orphan
 	// detection after all services are set up.
@@ -2546,6 +2551,15 @@ func (lm *lifecycleManager) setupStreamConsumer(ctx context.Context, entry *type
 	// consumer limits is deleted when it is not pulled for that long.
 	lm.WarnInheritedInactiveThreshold(owner, streamCfg, consumerCfg)
 
+	// Before the first message is fetched: advisories are not stored for a
+	// consumer nobody watches yet.
+	record := NewConsumerRecord("stream_consumer", entry.ModuleName, entry.Name, cfg.Stream.Name, consumerName, cfg.DeadLetter)
+	deadLetters, err := lm.EnsureDeadLetterConsumers(ctx, es, record)
+	if err != nil {
+		return err
+	}
+	lm.watchConsumer(record, deadLetters)
+
 	// Start fetch loop goroutine. The loop context only controls fetching;
 	// handlers get the runtime context (see runStreamConsumerLoop).
 	loopCtx, cancel := lm.newLoopContext()
@@ -2553,7 +2567,7 @@ func (lm *lifecycleManager) setupStreamConsumer(ctx context.Context, entry *type
 	lm.streamConsumers[entry.Name] = cancel
 	lm.mu.Unlock()
 
-	go lm.runStreamConsumerLoop(loopCtx, consumer, entry)
+	go lm.runStreamConsumerLoop(loopCtx, consumer, entry, record)
 
 	lm.logger.Info("Stream consumer started",
 		"service", entry.Name,
@@ -2663,7 +2677,7 @@ func (lm *lifecycleManager) setupCronService(ctx context.Context, entry *types.S
 	// decides the deliver policy and start position. It is provisioned before
 	// the schedule is published, so on a first deployment no occurrence can
 	// fire before the consumer's start position is taken.
-	consumerName := types.SanitizeConsumerName(module + "-" + entry.Name + "-cron")
+	consumerName := CronDurable(entry)
 	consumerCfg := types.ConsumerConfig{
 		Name:          consumerName,
 		Durable:       consumerName,
@@ -2695,6 +2709,13 @@ func (lm *lifecycleManager) setupCronService(ctx context.Context, entry *types.S
 	// service never collides with a same-named service in another module (or a
 	// stream consumer), which would overwrite the cancel func and leak this
 	// fetch loop past shutdown.
+	record := NewConsumerRecord("cron", module, entry.Name, streamName, consumerName, cfg.DeadLetter)
+	deadLetters, err := lm.EnsureDeadLetterConsumers(ctx, es, record)
+	if err != nil {
+		return err
+	}
+	lm.watchConsumer(record, deadLetters)
+
 	loopCtx, cancel := lm.newLoopContext()
 	consumerKey := fmt.Sprintf("cron-%s-%s", entry.ModuleName, entry.Name)
 	lm.mu.Lock()
@@ -2959,6 +2980,18 @@ func (lm *lifecycleManager) setupEventStreamConsumer(ctx context.Context, entry 
 	// after the last JetStream call, so a retried step says it once.
 	lm.WarnInheritedInactiveThreshold(owner, streamCfg, consumerCfg)
 
+	consumerModule := ""
+	if entry.Module != nil {
+		consumerModule = entry.Module.Name()
+	}
+	record := NewConsumerRecord("event_stream_consumer", consumerModule, entry.EventDef.ModuleName+"."+entry.EventDef.Name,
+		cfg.Stream.Name, consumerName, cfg.DeadLetter)
+	deadLetters, err := lm.EnsureDeadLetterConsumers(ctx, es, record)
+	if err != nil {
+		return err
+	}
+	lm.watchConsumer(record, deadLetters)
+
 	// Start fetch loop goroutine. The loop context only controls fetching;
 	// handlers get the runtime context (see runEventStreamConsumerLoop).
 	loopCtx, cancel := lm.newLoopContext()
@@ -2968,7 +3001,7 @@ func (lm *lifecycleManager) setupEventStreamConsumer(ctx context.Context, entry 
 	lm.streamConsumers[consumerKey] = cancel
 	lm.mu.Unlock()
 
-	go lm.runEventStreamConsumerLoop(loopCtx, consumer, entry)
+	go lm.runEventStreamConsumerLoop(loopCtx, consumer, entry, record)
 
 	lm.logger.Info("Event stream consumer started",
 		"event_module", entry.EventDef.ModuleName,
@@ -2988,6 +3021,7 @@ func (lm *lifecycleManager) runEventStreamConsumerLoop(
 	ctx context.Context,
 	consumer jetstream.Consumer,
 	entry types.EventStreamConsumerEntry,
+	record *ConsumerRecord,
 ) {
 	cfg := entry.Config
 	eventName := entry.EventDef.ModuleName + "." + entry.EventDef.Name
@@ -3063,6 +3097,7 @@ func (lm *lifecycleManager) runEventStreamConsumerLoop(
 				return
 			}
 			err = invokeBatchHandler(hctx, entry.Handler, batch)
+			lm.TerminateUndecodable(hctx, record, err)
 			lm.endHandler()
 			if err != nil {
 				lm.logger.Error("Event stream consumer handler error",
@@ -3078,6 +3113,7 @@ func (lm *lifecycleManager) runStreamConsumerLoop(
 	ctx context.Context,
 	consumer jetstream.Consumer,
 	entry *types.ServiceEntry,
+	record *ConsumerRecord,
 ) {
 	cfg := entry.StreamConsumerConfig
 	fetchErrs := newFetchErrorReporter(lm.logger, "Fetch error", "service", entry.Name)
@@ -3152,6 +3188,7 @@ func (lm *lifecycleManager) runStreamConsumerLoop(
 				return
 			}
 			err = invokeBatchHandler(hctx, entry.StreamConsumerHandler, batch)
+			lm.TerminateUndecodable(hctx, record, err)
 			lm.endHandler()
 			if err != nil {
 				lm.logger.Error("Handler error",

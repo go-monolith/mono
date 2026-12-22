@@ -142,6 +142,8 @@ if errors.Is(err, monoerrors.ErrHandlerPanic) {
 }
 ```
 
+A message that fails on every delivery is given up after `MaxDeliver` and logged at `Error`. Set `DeadLetter` on the registration to keep it: see [Dead Letters](../api/container.md#dead-letters).
+
 Recovery is a safety net, not a substitute for returning errors; a handler that panics on every delivery still burns its redeliveries.
 
 ### Overloaded Services

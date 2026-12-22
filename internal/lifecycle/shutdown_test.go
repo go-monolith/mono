@@ -133,7 +133,7 @@ func TestStop_FetchLoopStopsWhileHandlerKeepsLiveContext(t *testing.T) {
 	loopReturned := make(chan struct{})
 	go func() {
 		defer close(loopReturned)
-		lm.runStreamConsumerLoop(loopCtx, consumer, entry)
+		lm.runStreamConsumerLoop(loopCtx, consumer, entry, &ConsumerRecord{})
 	}()
 	select {
 	case <-started:
