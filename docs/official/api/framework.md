@@ -315,6 +315,7 @@ All framework configuration is done through functional options passed to `NewMon
 | **JetStream** | | |
 | [`WithJetStreamDomain`](#withjetstreamdomain) | JetStream domain | empty |
 | [`WithJetStreamStorageDir`](#withjetstreamstoragedir) | Enables JetStream with file storage | JetStream disabled |
+| [`WithJetStreamSyncInterval`](#withjetstreamsyncinterval-and-withjetstreamsyncalways), `WithJetStreamSyncAlways` | When JetStream data is synced to disk | every 2 minutes |
 | [`WithJetStreamReadyTimeout`](#withjetstreamreadytimeout) | How long `Start` waits for JetStream | 2 minutes |
 | [`WithJetStreamDefaultReplicas`](#withjetstreamdefaultreplicas) | Replicas of framework-created streams | one replica |
 | **Logger** | | |
@@ -888,7 +889,7 @@ mono.NewMonoApplication(
 - **JetStream** is the external server's (and the account's) decision. `Start` waits for it ([`WithJetStreamReadyTimeout`](#withjetstreamreadytimeout)) and fails a module or plugin that requires it when the account has none. `Health().JetStream` asks the account (a request bounded by the context of `Health`). [`WithJetStreamDefaultReplicas`](#withjetstreamdefaultreplicas) above 1 is allowed: the server checks it against its cluster.
 - **Connecting.** The initial connection is retried while no server is reachable, for at most [`WithStartupReadyTimeout`](#withstartupreadytimeout) (default 10s), so the application can start next to a server that is still starting. An authentication or TLS failure, or a missing file, fails at once. Once connected the client reconnects without limit; override with `nats.MaxReconnects` in [`WithNATSClientOptions`](#withnatsclientoptions).
 - **TLS** is used with `RequireTLS`, a `tls://` URL, `CAFile` or `CertFile`. The framework does not require TLS by itself: set `RequireTLS` in production. The startup log line `NATS client connected to external server` reports the server, its cluster and `tls`.
-- **Not combined with** the options of the embedded server: `WithNATSHost`, `WithNATSPort`, `WithNATSDontListen`, `WithNATSInProcessConn`, `WithNATSConfigFile`, `WithNATSLogging`, `WithNATSMaxPayload`, `WithNATSClustering`, `WithNATSServerName`, `WithNATSClusterAuth`, `WithNATSClusterTLS`, `WithNATSSystemAccount`, `WithNATSClientTLS`, `WithNATSAutoTLS`, `WithJetStreamStorageDir` and `WithJetStreamDomain` make `NewMonoApplication` fail. `WithNATSClientName`, `WithNATSClientOptions` and `WithStartupReadyTimeout` apply.
+- **Not combined with** the options of the embedded server: `WithNATSHost`, `WithNATSPort`, `WithNATSDontListen`, `WithNATSInProcessConn`, `WithNATSConfigFile`, `WithNATSLogging`, `WithNATSMaxPayload`, `WithNATSClustering`, `WithNATSServerName`, `WithNATSClusterAuth`, `WithNATSClusterTLS`, `WithNATSSystemAccount`, `WithNATSClientTLS`, `WithNATSAutoTLS`, `WithJetStreamStorageDir` and `WithJetStreamDomain`, `WithJetStreamSyncInterval`, `WithJetStreamSyncAlways` make `NewMonoApplication` fail. `WithNATSClientName`, `WithNATSClientOptions` and `WithStartupReadyTimeout` apply.
 - **Subject permissions before nats-server 2.16.** That release changes the default format of acknowledgement subjects from `$JS.ACK.<stream>.<consumer>...` to `$JS.ACK.<domain>.<account hash>.<stream>.<consumer>...` (feature flag `js_ack_fc_v2`). If the application's user has permissions, or its account has imports or exports, on `$JS.ACK.<stream>.>` or `$JS.FC.<stream>.>`, update them before the server is upgraded to 2.16. `$JS.ACK.>` and `$JS.FC.>` need no change.
 - **Advisories.** The framework subscribes to `$JS.EVENT.ADVISORY.CONSUMER.MAX_DELIVERIES.<stream>.<consumer>` and `...MSG_TERMINATED.<stream>.<consumer>` of its own consumers. A user that may not gets a `NATS client error` line per subscription at start, and messages that are given up on are not logged; everything else works.
 - `Stop` drains and closes the connection; the external server keeps running.
@@ -931,6 +932,35 @@ Enables JetStream with persistent file storage at the specified directory. JetSt
 **Example:**
 ```go
 mono.WithJetStreamStorageDir("./data/jetstream")
+```
+
+#### WithJetStreamSyncInterval and WithJetStreamSyncAlways
+
+```go
+func WithJetStreamSyncInterval(d time.Duration) MonoFrameworkOption
+func WithJetStreamSyncAlways() MonoFrameworkOption
+```
+
+Set when the embedded server syncs JetStream data to disk. JetStream acknowledges a publish once the operating system has the data. An acknowledged message therefore survives a crash of the application, but a **power loss or kernel crash** can lose what was written since the last sync: up to 2 minutes by default.
+
+| Setting | An acknowledged message can be lost | Cost per publish (example) |
+|---------|-------------------------------------|----------------------------|
+| default | within 2 minutes | 0.2 ms |
+| `WithJetStreamSyncInterval(10*time.Second)` | within 10 seconds | about the same |
+| `WithJetStreamSyncAlways()` | no | 2 ms |
+
+The costs were measured with one sequential publisher and one replica on an ext4 disk; yours will differ.
+
+- **Single server:** with one replica there is no other copy, so set an interval that fits what you can afford to lose. In a cluster with three replicas the other servers hold the message, unless all of them lose power together.
+- **Which one counts:** the last of the two options. It overrides `sync_interval` of a NATS config file, `always` included. The `JetStream enabled` line at start-up reports the effective setting as `sync`.
+- **Requirements:** the interval is at least 100ms. Without JetStream, `NewMonoApplication` fails with `ErrInvalidConfiguration`. Neither option can be combined with `WithNATSExternalServer`: configure that server instead.
+
+**Example:**
+```go
+mono.NewMonoApplication(
+    mono.WithJetStreamStorageDir("./data/jetstream"),
+    mono.WithJetStreamSyncInterval(10*time.Second),
+)
 ```
 
 #### WithJetStreamReadyTimeout

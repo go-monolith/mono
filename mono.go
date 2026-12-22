@@ -119,6 +119,8 @@ func validateExternalServerOptions(o types.NATSOptions) error {
 		{o.AutoTLS != nil, "WithNATSAutoTLS"},
 		{o.JetStreamEnabled || o.JetStreamDir != "", "WithJetStreamStorageDir"},
 		{o.JetStreamDomain != "", "WithJetStreamDomain"},
+		{o.JetStreamSyncInterval != 0, "WithJetStreamSyncInterval"},
+		{o.JetStreamSyncAlways, "WithJetStreamSyncAlways"},
 	}
 	for _, c := range conflicts {
 		if c.set {
