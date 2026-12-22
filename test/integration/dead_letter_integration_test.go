@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -575,6 +576,7 @@ func TestIntegration_DeadLetter_UndecodableAtMaxPayload(t *testing.T) {
 			fw := newWorkerPoolApp(t, mono.WithJetStreamStorageDir(t.TempDir()), mono.WithNATSMaxPayload(maxPayload))
 			cfg := deadLetterConfig("ORDERS", tc.retention, &types.DeadLetterConfig{TerminateUndecodable: true})
 			cfg.Consumer.MaxDeliver = 1000
+			cfg.Consumer.AckWait = 2 * time.Second // enough to terminate it on a busy machine
 			var deliveries atomic.Int32
 			m := &testModule{name: "orders"}
 			m.registerServicesFunc = func(c mono.ServiceContainer) error {
@@ -588,7 +590,7 @@ func TestIntegration_DeadLetter_UndecodableAtMaxPayload(t *testing.T) {
 			startWorkerPoolApp(t, fw)
 			publishDurably(t, fw, &mono.Msg{Subject: "services.orders.process", Data: make([]byte, maxPayload-10)})
 			eventually(t, "the dead letter", func() bool { return streamMsgs(t, fw, types.DeadLetterStreamName) == 1 })
-			time.Sleep(1500 * time.Millisecond)
+			time.Sleep(cfg.Consumer.AckWait + 1500*time.Millisecond)
 			if got := deliveries.Load() > 1; got != tc.redelivers {
 				t.Errorf("%d deliveries, want redelivery = %v", deliveries.Load(), tc.redelivers)
 			}
@@ -596,5 +598,134 @@ func TestIntegration_DeadLetter_UndecodableAtMaxPayload(t *testing.T) {
 				t.Errorf("%d originals, want it kept", got)
 			}
 		})
+	}
+}
+
+// An interest stream acknowledges a dead letter that no consumer reads without
+// keeping it. The original must stay until the dead letter is kept.
+func TestIntegration_DeadLetter_InterestStreamWithoutConsumer(t *testing.T) {
+	for name, undecodable := range map[string]bool{"max deliver": false, "undecodable": true} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			log := &errorLog{}
+			fw := newWorkerPoolApp(t, mono.WithJetStreamStorageDir(t.TempDir()), mono.WithCustomLogger(log))
+			cfg := deadLetterConfig("ORDERS", types.WorkQueuePolicy, &types.DeadLetterConfig{Subject: "dlq.orders", TerminateUndecodable: undecodable})
+			m := &testModule{name: "orders"}
+			m.registerServicesFunc = func(c mono.ServiceContainer) error {
+				if undecodable {
+					cfg.Consumer.MaxDeliver = 1000
+				}
+				return helper.RegisterTypedStreamConsumerService(c, "process", cfg, json.Unmarshal,
+					func(context.Context, []undecodableOrder, []*mono.Msg) error { return nil })
+			}
+			if err := fw.Register(m); err != nil {
+				t.Fatalf("Register: %v", err)
+			}
+			startWorkerPoolApp(t, fw)
+			es := conflictEventStream(t, fw)
+			dlq, err := es.CreateOrUpdateStream(ctx, mono.StreamConfig{Name: "DLQ", Subjects: []string{"dlq.>"}, Retention: types.InterestPolicy})
+			if err != nil {
+				t.Fatalf("create DLQ: %v", err)
+			}
+			if _, err := dlq.CreateConsumer(ctx, jetstream.ConsumerConfig{Durable: "other", FilterSubject: "dlq.shipping"}); err != nil {
+				t.Fatalf("create the consumer of another subject: %v", err)
+			}
+			publishDurably(t, fw, &mono.Msg{Subject: "services.orders.process", Data: []byte("not json")})
+			eventually(t, "the refused dead letter", func() bool { return len(log.matching("interest retention and no consumer")) > 0 })
+			if got := streamMsgs(t, fw, "ORDERS"); got != 1 {
+				t.Fatalf("%d originals while the dead letter is not kept, want 1", got)
+			}
+			if _, err := dlq.CreateConsumer(ctx, jetstream.ConsumerConfig{Durable: "orders", FilterSubject: "dlq.orders"}); err != nil {
+				t.Fatalf("create the consumer: %v", err)
+			}
+			eventually(t, "the dead letter", func() bool { return streamMsgs(t, fw, "DLQ") == 1 })
+			eventually(t, "the original's removal", func() bool { return streamMsgs(t, fw, "ORDERS") == 0 })
+		})
+	}
+}
+
+// A stream of the application that captures the advisories is named.
+func TestIntegration_DeadLetter_AdvisoriesCapturedElsewhere(t *testing.T) {
+	fw := deadLetterApp(t, deadLetterConfig("ORDERS", types.LimitsPolicy, &types.DeadLetterConfig{}), mono.WithJetStreamStorageDir(t.TempDir()))
+	defer func() { _ = fw.Stop(context.Background()) }()
+	if _, err := conflictEventStream(t, fw).CreateOrUpdateStream(context.Background(), mono.StreamConfig{Name: "AUDIT", Subjects: []string{"$JS.EVENT.ADVISORY.>"}}); err != nil {
+		t.Fatalf("create AUDIT: %v", err)
+	}
+	err := fw.Start(context.Background())
+	if !errors.Is(err, monoerrors.ErrStreamSubjectsOverlap) || !strings.Contains(err.Error(), "AUDIT") {
+		t.Fatalf("Start: %v, want ErrStreamSubjectsOverlap naming AUDIT", err)
+	}
+}
+
+// Raising the default replicas raises those of the existing dead-letter
+// streams, and keeps the limits an operator set on them.
+func TestIntegration_DeadLetter_ReplicasAreRaised(t *testing.T) {
+	ctx := context.Background()
+	specs, _ := newClusterSpecs(t, 3)
+	var routes []*url.URL
+	for _, spec := range specs {
+		routes = append(routes, &url.URL{Scheme: "nats", Host: fmt.Sprintf("127.0.0.1:%d", spec.clusterPort)})
+	}
+	var urls []string
+	for _, spec := range specs {
+		srv, err := server.NewServer(&server.Options{
+			ServerName: spec.name, Host: "127.0.0.1", Port: spec.clientPort, NoLog: true, NoSigs: true, JetStream: true, StoreDir: t.TempDir(),
+			Cluster: server.ClusterOpts{Name: "dead-letter", Host: "127.0.0.1", Port: spec.clusterPort}, Routes: routes,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		go srv.Start()
+		t.Cleanup(func() { srv.Shutdown(); srv.WaitForShutdown() })
+		urls = append(urls, srv.ClientURL())
+	}
+	start := func(replicas int) mono.MonoApplication {
+		fw, err := mono.NewMonoApplication(mono.WithNATSExternalServer(types.ExternalNATSConfig{URLs: urls}),
+			mono.WithJetStreamDefaultReplicas(replicas), mono.WithCustomLogger(&noOpsLogger{}))
+		if err != nil {
+			t.Fatalf("NewMonoApplication: %v", err)
+		}
+		m := &testModule{name: "orders"}
+		m.registerServicesFunc = func(c mono.ServiceContainer) error {
+			return c.RegisterStreamConsumerService("process", deadLetterConfig("ORDERS", types.LimitsPolicy, &types.DeadLetterConfig{}), poisonHandler)
+		}
+		if err := fw.Register(m); err != nil {
+			t.Fatalf("Register: %v", err)
+		}
+		startWorkerPoolApp(t, fw)
+		return fw
+	}
+	first := start(1)
+	js := clusterJS(t, specs[0].clientPort)
+	cfg := conflictStream(t, first, types.DeadLetterStreamName).CachedInfo().Config
+	cfg.MaxMsgs = 1234
+	if _, err := js.UpdateStream(ctx, cfg); err != nil {
+		t.Fatalf("set a limit: %v", err)
+	}
+	if err := first.Stop(ctx); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	second := start(3)
+	for _, name := range []string{types.DeadLetterStreamName, "MONO_DEAD_LETTER_ADVISORIES"} {
+		if got := conflictStream(t, second, name).CachedInfo().Config.Replicas; got != 3 {
+			t.Errorf("%s has %d replicas, want 3", name, got)
+		}
+	}
+	if got := conflictStream(t, second, types.DeadLetterStreamName).CachedInfo().Config.MaxMsgs; got != 1234 {
+		t.Errorf("MaxMsgs = %d, want the operator's 1234", got)
+	}
+}
+
+// A service on a dead-letter stream of the framework would replace its
+// subjects, so it is rejected before anything is written.
+func TestIntegration_DeadLetter_ReservedStreams(t *testing.T) {
+	for _, stream := range []string{types.DeadLetterStreamName, "MONO_DEAD_LETTER_ADVISORIES"} {
+		cfg := deadLetterConfig(stream, types.LimitsPolicy, nil)
+		cfg.Stream.Subjects = []string{"mono.dead-letter.ORDERS.orders-process"}
+		fw := deadLetterApp(t, cfg, mono.WithJetStreamStorageDir(t.TempDir()))
+		if err := fw.Start(context.Background()); !errors.Is(err, monoerrors.ErrInvalidConfiguration) {
+			t.Errorf("%s: Start: %v, want ErrInvalidConfiguration", stream, err)
+		}
+		_ = fw.Stop(context.Background())
 	}
 }

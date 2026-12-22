@@ -2,7 +2,9 @@ package types
 
 // DeadLetterStreamName is the stream the framework stores dead letters in when
 // DeadLetterConfig.Subject is empty. It is created on first use, without
-// limits, and never updated afterwards, so limits an operator sets on it stay.
+// limits. Afterwards only its replicas are raised (WithJetStreamDefaultReplicas),
+// so limits an operator sets on it stay. A stream consumer service or event
+// stream consumer cannot be registered on it.
 const DeadLetterStreamName = "MONO_DEAD_LETTERS"
 
 // DeadLetterSubjectPrefix is the prefix of the default dead-letter subjects
@@ -76,7 +78,9 @@ type DeadLetterConfig struct {
 	// is DeadLetterSubject(stream, consumer), stored in the framework's
 	// stream DeadLetterStreamName. When set, a stream of the application must
 	// store it (that of a stream consumer service that handles dead letters,
-	// for example); until one does, publishing fails and is retried. It must
+	// for example); until one does, publishing fails and is retried. So does a
+	// stream with interest retention that no consumer reads the subject from:
+	// it would not keep the dead letter. It must
 	// be a subject without wildcards that the consumer does not itself
 	// receive.
 	Subject string `json:"subject,omitempty"`

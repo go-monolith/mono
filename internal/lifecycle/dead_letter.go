@@ -397,18 +397,40 @@ func DeadLetterDurable(stream, consumer string) string {
 	return types.SanitizeConsumerName(stream+"-"+consumer) + "-" + hex.EncodeToString(sum[:4])
 }
 
-// ensureStreamExists creates a stream shared by all registrations, and leaves
-// one that exists as it is, with whatever limits an operator gave it.
+// ReplicaRaiser is the part of JetStream that raises the replicas of an
+// existing stream.
+type ReplicaRaiser interface {
+	RaiseStreamReplicas(ctx context.Context, stream string, replicas int) (bool, error)
+}
+
+var _ ReplicaRaiser = (*eventbus.NatsJetStream)(nil)
+
+// ensureStreamExists creates a stream shared by all registrations. One that
+// exists keeps whatever limits an operator gave it; only its replicas are
+// raised to the framework's default, never lowered. When that fails the stream
+// still works as it is, so it is warned about and tried again at the next
+// start.
 func (lm *lifecycleManager) ensureStreamExists(ctx context.Context, es types.EventStream, cfg types.StreamConfig) error {
-	_, err := es.Stream(ctx, cfg.Name)
+	cfg.Replicas = lm.streamReplicas(cfg.Replicas)
+	stream, err := es.Stream(ctx, cfg.Name)
 	if err == nil {
+		raiser, ok := es.(ReplicaRaiser)
+		if !ok || stream == nil || stream.CachedInfo().Config.Replicas >= cfg.Replicas {
+			return nil
+		}
+		raised, err := raiser.RaiseStreamReplicas(ctx, cfg.Name, cfg.Replicas)
+		if err != nil {
+			lm.logger.Warn("Cannot raise the replicas of a dead-letter stream", "stream", cfg.Name, "replicas", cfg.Replicas, "error", err)
+		} else if raised {
+			lm.logger.Info("Replicas of a dead-letter stream raised", "stream", cfg.Name, "replicas", cfg.Replicas)
+		}
 		return nil
 	}
 	if !errors.Is(err, jetstream.ErrStreamNotFound) {
 		return fmt.Errorf("failed to look up stream %s: %w", cfg.Name, err)
 	}
-	cfg.Replicas = lm.streamReplicas(cfg.Replicas)
 	if _, err := es.CreateOrUpdateStream(ctx, cfg); err != nil {
+		err = lm.streamPlan.ExplainSubjectsOverlap(ctx, es, cfg, "framework's dead-letter handling", err)
 		return fmt.Errorf("failed to create stream %s: %w", cfg.Name, err)
 	}
 	return nil
@@ -810,6 +832,11 @@ func consumerReceives(info *jetstream.ConsumerInfo, subject string) bool {
 // returns once it is acknowledged. created is when the message's stream was
 // created. It returns errPayloadOmitted when only the headers could be stored.
 func (lm *lifecycleManager) publishDeadLetter(ctx context.Context, es types.EventStream, record *ConsumerRecord, original *types.Msg, created time.Time, seq, deliveries uint64, reason string) error {
+	// Before the first publish: once the message ID is known to the stream, a
+	// retry is acknowledged as a duplicate although nothing was stored.
+	if err := checkDeadLetterKept(ctx, es, record.DeadLetterSubject()); err != nil {
+		return err
+	}
 	letter := &types.Msg{
 		Subject: record.DeadLetterSubject(),
 		Data:    original.Data,
@@ -840,6 +867,39 @@ func (lm *lifecycleManager) publishDeadLetter(ctx context.Context, es types.Even
 	}
 	lm.logger.Info("Message dead-lettered",
 		record.fields("stream_seq", seq, "reason", reason, "dead_letter_subject", letter.Subject, "dead_letter_stream", ack.Stream(), "dead_letter_seq", ack.Sequence())...)
+	return nil
+}
+
+// checkDeadLetterKept returns an error when the stream that listens on the
+// dead-letter subject would acknowledge a dead letter without keeping it: one
+// with interest retention and no consumer that receives the subject. A subject
+// without a stream is left to the publish, which fails.
+func checkDeadLetterKept(ctx context.Context, es types.EventStream, subject string) error {
+	store, ok := es.(SubjectHolderStore)
+	if !ok {
+		return nil
+	}
+	names, err := store.StreamNamesBySubject(ctx, subject)
+	if err != nil {
+		return fmt.Errorf("failed to look up the stream of dead-letter subject %s: %w", subject, err)
+	}
+	for _, name := range names {
+		stream, err := es.Stream(ctx, name)
+		if err != nil {
+			return fmt.Errorf("failed to look up stream %s: %w", name, err)
+		}
+		if stream.CachedInfo().Config.Retention != jetstream.InterestPolicy {
+			continue
+		}
+		consumers, err := otherConsumers(ctx, stream, "")
+		if err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(consumers, func(info *jetstream.ConsumerInfo) bool { return consumerReceives(info, subject) }) {
+			return fmt.Errorf("stream %s has interest retention and no consumer that receives %s, so it would not keep the dead letter: "+
+				"create the consumer, or use a stream with limits or work-queue retention", name, subject)
+		}
+	}
 	return nil
 }
 
