@@ -110,6 +110,11 @@ type ConsumerRecord struct {
 	// DeadLetter is the registration's configuration; nil when it has none.
 	DeadLetter *types.DeadLetterConfig
 
+	// PinnedTTL is set for a consumer with DeliveryPinned, and pin is the id
+	// under which the server last delivered to this instance (a string).
+	PinnedTTL time.Duration
+	pin       atomic.Value
+
 	HandlerErrors atomic.Int64 // handler calls that failed, panics included
 	HandlerPanics atomic.Int64
 	Undecodable   atomic.Int64 // messages left out of a batch

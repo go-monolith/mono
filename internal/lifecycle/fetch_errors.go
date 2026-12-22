@@ -72,6 +72,10 @@ const ConsumerGoneMessage = "Consumer no longer exists: this instance consumes n
 const ConsumerGoneHelp = "restart this instance: Start creates the consumer again, from its deliver policy (deliver all delivers the stream's messages again). " +
 	"The consumer was deleted (nats consumer rm) or removed by the server after its inactivity threshold; a running instance does not create it again"
 
+// BadRequestHint is logged with a pull request the server rejects as bad.
+const BadRequestHint = "another version of the application may have changed Delivery (shared or pinned) of this consumer; " +
+	"this instance consumes nothing from it until it runs the same version"
+
 // WatchConsumer makes the reporter check, when fetches keep failing, whether
 // the loop's consumer still exists, and say so once instead of reporting a
 // failure that looks as if it would clear by itself. lookup reads the
@@ -166,6 +170,9 @@ func (r *fetchErrorReporter) failure(err error) {
 		return
 	}
 	fields := append(append([]any{}, r.fields...), "error", err, "failures", r.failures, "suppressed", r.suppressed)
+	if errors.Is(err, jetstream.ErrBadRequest) {
+		fields = append(fields, "hint", BadRequestHint)
+	}
 	if isTransientFetchError(err) {
 		r.logger.Warn(r.msg, fields...)
 	} else {
@@ -215,7 +222,9 @@ func (r *fetchErrorReporter) success() {
 func isTransientFetchError(err error) bool {
 	return isTransientJetStreamError(err) ||
 		errors.Is(err, jetstream.ErrConsumerLeadershipChanged) ||
-		errors.Is(err, jetstream.ErrServerShutdown)
+		errors.Is(err, jetstream.ErrServerShutdown) ||
+		// Another instance took a pinned consumer over; the next fetch stands by.
+		errors.Is(err, jetstream.ErrPinIDMismatch)
 }
 
 func (r *fetchErrorReporter) canLog(now time.Time) bool {

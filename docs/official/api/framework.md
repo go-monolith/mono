@@ -242,7 +242,7 @@ Returns one snapshot per stream consumer service, event stream consumer and cron
 | Group | Fields |
 |-------|--------|
 | Identity | `Kind` (`stream_consumer`, `event_stream_consumer`, `cron`), `Module`, `Name`, `Stream`, `Consumer` |
-| From the server, for all instances | `NumPending` (how far behind), `NumAckPending`, `NumRedelivered`, `NumWaiting`, `DeliveredStreamSeq`, `AckFloorStreamSeq`, `Paused`, `PauseRemaining`, `Gone` (the consumer or its stream does not exist) |
+| From the server, for all instances | `NumPending` (how far behind), `NumAckPending`, `NumRedelivered`, `NumWaiting`, `DeliveredStreamSeq`, `AckFloorStreamSeq`, `Paused`, `PauseRemaining`, `PinnedClientID` and `Active` (with [`DeliveryPinned`](container.md#one-active-instance): the active client, and whether it is this instance), `Gone` (the consumer or its stream does not exist) |
 | Counters of this instance since `Start` | `HandlerErrors`, `HandlerPanics`, `Undecodable`, `FetchFailures`, `GivenUp` (after `MaxDeliver`), `Terminated`, `DeadLettered` |
 | `Error` | Why the server's part is missing; empty when it was read |
 

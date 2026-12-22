@@ -1331,6 +1331,9 @@ func (lm *lifecycleManager) setupNATSSubscriptions(ctx context.Context) error {
 		return fmt.Errorf("failed to plan stream registrations: %w", err)
 	}
 	lm.streamPlan = plan
+	if err := CheckPinnedDelivery(streamServices, streamEvents); err != nil {
+		return fmt.Errorf("failed to plan pinned delivery: %w", err)
+	}
 	if err := CheckDeadLetterSubjects(streamServices, streamEvents); err != nil {
 		return fmt.Errorf("failed to plan dead letters: %w", err)
 	}
@@ -1950,6 +1953,12 @@ func (lm *lifecycleManager) teardownNATSSubscriptions(ctx context.Context) error
 	// a Fetch blocked on the server returns after at most the fetch timeout
 	// and the loop then exits without handling what it fetched.
 	loopsRunning := lm.waitInFlightHandlers(drainCtx)
+	// No fetch loop holds a message any more: hand the pinned consumers over
+	// now rather than after their TTL. With a handler still running, the next
+	// instance would handle messages beside it.
+	if loopsRunning == 0 {
+		lm.unpinConsumers(drainCtx)
+	}
 
 	// Drain module by module, dependents first; modules unknown to the
 	// registry (plugins) come last, in name order for determinism.
@@ -2542,6 +2551,7 @@ func (lm *lifecycleManager) setupStreamConsumer(ctx context.Context, entry *type
 	if consumerCfg.AckPolicy == 0 {
 		consumerCfg.AckPolicy = types.AckExplicitPolicy
 	}
+	consumerCfg = PinConsumer(consumerCfg, *cfg)
 	// On a work-queue stream, a consumer that already covers the subjects is
 	// named in the error, with the way out (see ensureStreamConsumer).
 	consumer, err := lm.ensureStreamConsumer(ctx, es, cfg.Stream.Name, consumerCfg, entry)
@@ -2555,6 +2565,7 @@ func (lm *lifecycleManager) setupStreamConsumer(ctx context.Context, entry *type
 	// Before the first message is fetched: advisories are not stored for a
 	// consumer nobody watches yet.
 	record := NewConsumerRecord("stream_consumer", entry.ModuleName, entry.Name, cfg.Stream.Name, consumerName, cfg.DeadLetter)
+	record.PinnedTTL = consumerCfg.PinnedTTL
 	deadLetters, err := lm.EnsureDeadLetterConsumers(ctx, es, record)
 	if err != nil {
 		return err
@@ -2942,6 +2953,7 @@ func (lm *lifecycleManager) setupEventStreamConsumer(ctx context.Context, entry 
 	if consumerCfg.AckPolicy == 0 {
 		consumerCfg.AckPolicy = types.AckExplicitPolicy
 	}
+	consumerCfg = PinConsumer(consumerCfg, cfg)
 
 	// An EventStream without consumer management skips the migration.
 	store, migrate := es.(eventConsumerStore)
@@ -2989,6 +3001,7 @@ func (lm *lifecycleManager) setupEventStreamConsumer(ctx context.Context, entry 
 	}
 	record := NewConsumerRecord("event_stream_consumer", consumerModule, entry.EventDef.ModuleName+"."+entry.EventDef.Name,
 		cfg.Stream.Name, consumerName, cfg.DeadLetter)
+	record.PinnedTTL = consumerCfg.PinnedTTL
 	deadLetters, err := lm.EnsureDeadLetterConsumers(ctx, es, record)
 	if err != nil {
 		return err
@@ -3049,7 +3062,7 @@ func (lm *lifecycleManager) runEventStreamConsumerLoop(
 			}
 
 			// Fetch batch with timeout
-			msgs, err := consumer.Fetch(cfg.Fetch.BatchSize, jetstream.FetchMaxWait(cfg.Fetch.Timeout))
+			msgs, err := consumer.Fetch(cfg.Fetch.BatchSize, fetchOptions(record, cfg.Fetch.Timeout)...)
 			if err != nil {
 				// Context cancellation takes priority (shutdown signal)
 				if ctx.Err() != nil {
@@ -3074,6 +3087,7 @@ func (lm *lifecycleManager) runEventStreamConsumerLoop(
 			for msg := range msgs.Messages() {
 				batch = append(batch, eventbus.WrapJetStreamMsg(msg))
 			}
+			record.notePin(batch)
 
 			// Check for fetch errors; a failed fetch that returned nothing
 			// backs off (see runStreamConsumerLoop).
@@ -3100,7 +3114,9 @@ func (lm *lifecycleManager) runEventStreamConsumerLoop(
 					"event", eventName, "batch_size", len(batch))
 				return
 			}
+			stopKeepPinned := lm.keepPinned(consumer, record, cfg.Fetch.Timeout)
 			err = invokeBatchHandler(hctx, entry.Handler, batch)
+			stopKeepPinned()
 			record.countHandlerError(err)
 			lm.TerminateUndecodable(hctx, record, err)
 			lm.endHandler()
@@ -3138,7 +3154,7 @@ func (lm *lifecycleManager) runStreamConsumerLoop(
 			}
 
 			// Fetch batch with timeout
-			msgs, err := consumer.Fetch(cfg.Fetch.BatchSize, jetstream.FetchMaxWait(cfg.Fetch.Timeout))
+			msgs, err := consumer.Fetch(cfg.Fetch.BatchSize, fetchOptions(record, cfg.Fetch.Timeout)...)
 			if err != nil {
 				// Context cancellation takes priority (shutdown signal)
 				if ctx.Err() != nil {
@@ -3163,6 +3179,7 @@ func (lm *lifecycleManager) runStreamConsumerLoop(
 			for msg := range msgs.Messages() {
 				batch = append(batch, eventbus.WrapJetStreamMsg(msg))
 			}
+			record.notePin(batch)
 
 			// Check for fetch errors. A failed fetch that returned nothing
 			// backs off: the server may answer at once (no responders while
@@ -3193,7 +3210,9 @@ func (lm *lifecycleManager) runStreamConsumerLoop(
 					"service", entry.Name, "batch_size", len(batch))
 				return
 			}
+			stopKeepPinned := lm.keepPinned(consumer, record, cfg.Fetch.Timeout)
 			err = invokeBatchHandler(hctx, entry.StreamConsumerHandler, batch)
+			stopKeepPinned()
 			record.countHandlerError(err)
 			lm.TerminateUndecodable(hctx, record, err)
 			lm.endHandler()
