@@ -743,7 +743,10 @@ type StreamConsumerConfig struct {
 	// the stream either and fails to start.
 	//
 	// The stream's limits apply to messages that wait: one that waits longer
-	// than Stream.MaxAge is removed, not delivered. It cannot be combined with
-	// interest retention, and is not supported for event stream consumers.
+	// than Stream.MaxAge, or that MaxMsgs or MaxBytes pushes out as one of the
+	// oldest, is removed, not delivered. A message is delivered to the subject
+	// the service had when it was published: keep that in Stream.Subjects when
+	// the subject changes. It cannot be combined with interest retention, and
+	// is not supported for event stream consumers.
 	DelayedPublish bool `json:"delayed_publish,omitempty"`
 }
