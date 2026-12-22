@@ -2,6 +2,7 @@ package registry
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/go-monolith/mono/internal/boundary"
 	"github.com/go-monolith/mono/internal/eventbus"
@@ -52,10 +53,22 @@ func (r *scopedEventRegistry) RegisterEventConsumerWithOptions(eventDef types.Ba
 	return r.EventRegistry.RegisterEventConsumerWithOptions(eventDef, handler, module, opts)
 }
 
-// RegisterEventStreamConsumer checks the subject and registers the consumer.
+// RegisterEventStreamConsumer checks the subject and the consumer's own
+// filters, and registers the consumer. A filter set by the caller replaces the
+// event's subject as what the consumer receives, and the stream may be one that
+// holds another module's service messages.
 func (r *scopedEventRegistry) RegisterEventStreamConsumer(eventDef types.BaseEventDefinition, config types.StreamConsumerConfig, handler types.EventStreamConsumerHandler, module types.Module) error {
 	if err := r.check(eventDef); err != nil {
 		return err
+	}
+	filters := append(slices.Clone(config.Consumer.FilterSubjects), config.Consumer.FilterSubject)
+	for _, filter := range filters {
+		if filter == "" {
+			continue
+		}
+		if err := eventbus.CheckSubscribe(r.rec, filter); err != nil {
+			return fmt.Errorf("filter of the consumer of event %s.%s.%s: %w", eventDef.ModuleName, eventDef.Name, eventDef.Version, err)
+		}
 	}
 	return r.EventRegistry.RegisterEventStreamConsumer(eventDef, config, handler, module)
 }

@@ -25,6 +25,19 @@ func TestScopedEventRegistry(t *testing.T) {
 			return r.RegisterEventStreamConsumer(def, types.StreamConsumerConfig{Stream: types.StreamConfig{Name: "S"}}, batch, module)
 		},
 	}
+	// The tested subject as a filter of a consumer of a harmless event.
+	filtered := func(consumer types.ConsumerConfig) func(types.EventRegistry, types.BaseEventDefinition) error {
+		return func(r types.EventRegistry, def types.BaseEventDefinition) error {
+			def.Subject = "events.x.v1.y"
+			return r.RegisterEventStreamConsumer(def, types.StreamConsumerConfig{Stream: types.StreamConfig{Name: "S"}, Consumer: consumer}, batch, module)
+		}
+	}
+	register["FilterSubject"] = func(r types.EventRegistry, def types.BaseEventDefinition) error {
+		return filtered(types.ConsumerConfig{FilterSubject: def.Subject})(r, def)
+	}
+	register["FilterSubjects"] = func(r types.EventRegistry, def types.BaseEventDefinition) error {
+		return filtered(types.ConsumerConfig{FilterSubjects: []string{"events.x.v1.z", def.Subject}})(r, def)
+	}
 	tests := []struct {
 		subject string
 		foreign bool

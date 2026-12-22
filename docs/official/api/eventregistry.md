@@ -184,7 +184,7 @@ Registers a fire-and-forget consumer for an event using NATS Core pub/sub.
 {% endhint %}
 
 **Parameters:**
-- `eventDef` - The event definition to consume. A subject that receives another module's `services.*` subjects is a [boundary violation](../guides/module-boundaries.md) (`foreign-service-subscription`, since v0.2.33), for every kind of event consumer
+- `eventDef` - The event definition to consume. A subject that receives another module's `services.*` subjects is a [boundary violation](../guides/module-boundaries.md) (`foreign-service-subscription`, since v0.2.33), for every kind of event consumer; so is such a `Consumer.FilterSubject` or `FilterSubjects` of a stream consumer
 - `handler` - Handler function for processing events
 - `module` - The consuming module instance
 - `queueGroup` - Optional queue group name (defaults to module name)

@@ -153,6 +153,26 @@ func TestStart_PanicInSubscriptionSetupUndoesIt(t *testing.T) {
 	}
 }
 
+// TestStart_StartedHookPanicStopsTheModule: a panic in a module.started hook
+// failed Start, but the module that had just started was not stopped.
+func TestStart_StartedHookPanicStopsTheModule(t *testing.T) {
+	bad := newHookMiddleware("bad", func(event types.ModuleLifecycleEvent) types.ModuleLifecycleEvent {
+		if event.Type == types.ModuleStartedEvent && event.ModuleName == "second" {
+			panic("started boom")
+		}
+		return event
+	})
+	first, second := &mockModule{name: "first"}, &mockModule{name: "second"}
+	lm, _ := newBoundaryManager(t, false, bad, first, second)
+	err := lm.Start(context.Background())
+	if !errors.Is(err, monoerrors.ErrModulePanic) || !strings.Contains(err.Error(), "started boom") {
+		t.Fatalf("Start = %v, want ErrModulePanic", err)
+	}
+	if !first.stopCalled || !second.stopCalled {
+		t.Errorf("stopped: first %v, second %v, want both", first.stopCalled, second.stopCalled)
+	}
+}
+
 // panickingRegistry panics when the lifecycle reads the event stream consumers,
 // after every module has started.
 type panickingRegistry struct{ types.EventRegistry }

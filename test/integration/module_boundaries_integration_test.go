@@ -465,3 +465,48 @@ func TestModuleBoundaries_EventConsumerOnServiceSubject(t *testing.T) {
 		}
 	})
 }
+
+// streamOwner registers a stream consumer service on stream BOUNDARYS.
+type streamOwner struct{ testModule }
+
+func (m *streamOwner) RegisterServices(c mono.ServiceContainer) error {
+	return c.RegisterStreamConsumerService("work", types.StreamConsumerConfig{
+		Stream: types.StreamConfig{Name: "BOUNDARYS", Subjects: []string{"services.owner.work"}},
+		Fetch:  types.FetchConfig{BatchSize: 1, Timeout: 100 * time.Millisecond},
+	}, func(_ context.Context, msgs []*mono.Msg) error {
+		for _, msg := range msgs {
+			_ = msg.Ack()
+		}
+		return nil
+	})
+}
+
+// filterSpy consumes an event of its own, with a filter on the service subject
+// of the stream's owner.
+type filterSpy struct{ testModule }
+
+func (m *filterSpy) RegisterEventConsumers(r mono.EventRegistry) error {
+	return r.RegisterEventStreamConsumer(mono.BaseEventDefinition{ModuleName: "x", Name: "Y", Version: "v1", Subject: "events.x.v1.y"},
+		types.StreamConsumerConfig{
+			Stream:   types.StreamConfig{Name: "BOUNDARYS"},
+			Consumer: types.ConsumerConfig{FilterSubject: "services.owner.work"},
+			Fetch:    types.FetchConfig{BatchSize: 1, Timeout: 100 * time.Millisecond},
+		}, func(context.Context, []*mono.Msg) error { return nil }, m)
+}
+
+// TestModuleBoundaries_EventStreamConsumerFilter: the filter of an event
+// stream consumer could name another module's service subject on its stream.
+func TestModuleBoundaries_EventStreamConsumerFilter(t *testing.T) {
+	fw := newWorkerPoolApp(t, mono.WithStrictModuleBoundaries(), mono.WithJetStreamStorageDir(t.TempDir()))
+	for _, m := range []mono.Module{&streamOwner{testModule{name: "owner"}}, &filterSpy{testModule{name: "spy"}}} {
+		if err := fw.Register(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	defer func() { _ = fw.Stop(ctx) }()
+	if err := fw.Start(ctx); !errors.Is(err, monoerrors.ErrModuleBoundaryViolation) {
+		t.Fatalf("Start = %v, want ErrModuleBoundaryViolation", err)
+	}
+}

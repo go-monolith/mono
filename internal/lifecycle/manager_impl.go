@@ -993,11 +993,17 @@ func (lm *lifecycleManager) Start(ctx context.Context) (err error) {
 			continue
 		}
 
+		begun := time.Now()
 		if err := lm.startModule(ctx, module); err != nil {
 			return lm.rollback(rollbackCtx(), started, err)
 		}
-
 		started = append(started, module.Name())
+
+		// The module counts as started before the hooks run: a hook that
+		// panics fails the start, and the rollback must stop this module too.
+		if err := lm.notifyModuleStarted(ctx, module.Name(), time.Since(begun)); err != nil {
+			return lm.rollback(rollbackCtx(), started, err)
+		}
 	}
 
 	// Step 4.5: Start channel service routers, of the modules and of the
@@ -1265,17 +1271,27 @@ func (lm *lifecycleManager) startModule(ctx context.Context, module types.Module
 	duration := time.Since(start)
 	lm.logger.Info("Module started", "module", moduleName, "duration", duration)
 
-	// Notify middleware of module started
-	if lm.middlewareChain != nil {
-		event := types.ModuleLifecycleEvent{
-			Type:       types.ModuleStartedEvent,
-			ModuleName: moduleName,
-			Duration:   duration,
-			Metadata:   make(map[string]any),
-		}
-		lm.middlewareChain.RunModuleLifecycle(ctx, event)
-	}
+	return nil
+}
 
+// notifyModuleStarted runs the middleware hooks for module.started and returns
+// a panic of one as an error.
+func (lm *lifecycleManager) notifyModuleStarted(ctx context.Context, moduleName string, duration time.Duration) (err error) {
+	if lm.middlewareChain == nil {
+		return nil
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = monoerrors.WrapModulePanic(moduleName, string(types.ModuleStartedEvent)+" hook", r)
+			lm.logger.Error("Middleware hook panic after a module started", "module", moduleName, "panic", r, "stack", string(debug.Stack()))
+		}
+	}()
+	lm.middlewareChain.RunModuleLifecycle(ctx, types.ModuleLifecycleEvent{
+		Type:       types.ModuleStartedEvent,
+		ModuleName: moduleName,
+		Duration:   duration,
+		Metadata:   make(map[string]any),
+	})
 	return nil
 }
 
