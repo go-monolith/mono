@@ -311,7 +311,7 @@ func (d StreamConsumerDefinition[T]) Register(container types.ServiceContainer, 
 //
 // opts configure the publish; WithMsgID sets a message ID so that a retried
 // publish is stored once (a publish error does not prove that the message was
-// not stored).
+// not stored), WithDelay and WithDeliverAt have the message delivered later.
 func (d StreamConsumerDefinition[T]) Publish(ctx context.Context, container types.ServiceLookup, payload T, opts ...PublishOption) (types.MsgPubAck, error) {
 	if err := d.check(); err != nil {
 		return nil, err
