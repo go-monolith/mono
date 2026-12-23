@@ -211,5 +211,5 @@ Press Ctrl+C to shutdown...
 | **Request-Reply Services** | [multi-module](../multi-module/README.md) | Synchronous service calls |
 | **Queue Groups** | [multi-module](../multi-module/README.md) | Load-balanced async processing |
 
-- Review the [Core Concepts > Inter-Module Communication](../../docs/official/core-concepts/inter-module-communication.md) guide for other communication patterns
+- Review the [Core Concepts > Inter-Module Communication](../../docs/official/src/content/docs/core-concepts/inter-module-communication.md) guide for other communication patterns
 - Check the [API documentation](https://pkg.go.dev/github.com/go-monolith/mono) for detailed reference

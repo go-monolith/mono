@@ -1,0 +1,27 @@
+# Short URLs, taken over from the GitBook configuration.
+/installation /getting-started/installation/ 301
+/installation/ /getting-started/installation/ 301
+/quickstart /getting-started/quickstart/ 301
+/quickstart/ /getting-started/quickstart/ 301
+/modules /core-concepts/modules/ 301
+/modules/ /core-concepts/modules/ 301
+/architecture /core-concepts/architecture/ 301
+/architecture/ /core-concepts/architecture/ 301
+/communication /core-concepts/inter-module-communication/ 301
+/communication/ /core-concepts/inter-module-communication/ 301
+/services /core-concepts/services/ 301
+/services/ /core-concepts/services/ 301
+/consumers /core-concepts/consumers/ 301
+/consumers/ /core-concepts/consumers/ 301
+/guide /guides/ 301
+/guide/ /guides/ 301
+/configuration /api/framework/ 301
+/configuration/ /api/framework/ 301
+/error-handling /guides/error-handling/ 301
+/error-handling/ /guides/error-handling/ 301
+/testing /guides/testing/ 301
+/testing/ /guides/testing/ 301
+/logging /guides/logging/ 301
+/logging/ /guides/logging/ 301
+/faq /extra/faq/ 301
+/faq/ /extra/faq/ 301

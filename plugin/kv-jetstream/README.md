@@ -397,7 +397,7 @@ for entry := range watcher.Updates() {
 }
 ```
 
-Each open watcher is a consumer of the bucket's stream, and the server allows 1000 consumers per stream by default, so a bucket has at most **1000 concurrent watchers**. The next `Watch` fails with `maximum consumers limit reached`. Stop watchers you no longer need, share one watcher between readers, or raise the server's default with `default_max_consumers` in the NATS config file (see [Consumers per stream](../../docs/official/api/framework.md#consumers-per-stream)).
+Each open watcher is a consumer of the bucket's stream, and the server allows 1000 consumers per stream by default, so a bucket has at most **1000 concurrent watchers**. The next `Watch` fails with `maximum consumers limit reached`. Stop watchers you no longer need, share one watcher between readers, or raise the server's default with `default_max_consumers` in the NATS config file (see [Consumers per stream](../../docs/official/src/content/docs/api/framework.md#consumers-per-stream)).
 
 ### Watch with Pattern
 

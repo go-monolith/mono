@@ -1,0 +1,17 @@
+{
+	"$schema": "./node_modules/wrangler/config-schema.json",
+	// A Worker without code: Cloudflare serves the files of dist/.
+	"name": "gomono-docs",
+	"compatibility_date": "2026-12-17",
+	"assets": {
+		"directory": "./dist",
+		"html_handling": "auto-trailing-slash",
+		"not_found_handling": "404-page"
+	},
+	// The first deploy attaches the domain and creates its DNS record and
+	// certificate. The gomono.dev zone must be in the same Cloudflare account.
+	"routes": [{ "pattern": "gomono.dev", "custom_domain": true }],
+	// Only gomono.dev serves the site, so search engines see one copy.
+	"workers_dev": false,
+	"preview_urls": false
+}

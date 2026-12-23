@@ -261,7 +261,7 @@ app.Register(paymentModule)
 
 #### Middleware order
 
-Middleware registered later wraps handlers outermost (see [Middleware: Ordering](../../docs/official/middleware/README.md#ordering)), so register accesslog **before** requestid. When a handler runs:
+Middleware registered later wraps handlers outermost (see [Middleware: Ordering](../../docs/official/src/content/docs/middleware/index.md#ordering)), so register accesslog **before** requestid. When a handler runs:
 
 1. Request ID middleware extracts/generates the request ID and puts it into the handler context (outgoing calls carry it in the X-Request-ID header)
 2. Access log middleware logs the `X-Request-ID` header value, or falls back to `requestid.GetRequestID(ctx)` when the incoming message had no header
