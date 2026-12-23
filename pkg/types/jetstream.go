@@ -777,7 +777,8 @@ type FetchConfig struct {
 type StreamConsumerConfig struct {
 	// Stream contains the JetStream stream configuration.
 	// Required: Stream.Name must be set.
-	// Optional: Stream.Subjects - if empty, defaults to "services.<module>.<service>.*"
+	// Optional: Stream.Subjects - if empty, defaults to
+	// "services.<module>.<service>" and "services.<module>.<service>.>".
 	Stream StreamConfig `json:"stream"`
 
 	// Consumer contains the JetStream consumer configuration.

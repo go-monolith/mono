@@ -1,6 +1,7 @@
 package logger
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"os"
@@ -17,6 +18,13 @@ type slogLogger struct {
 // Debug logs a debug-level message.
 func (l *slogLogger) Debug(msg string, args ...any) {
 	l.logger.Debug(msg, args...)
+}
+
+// DebugEnabled reports whether Debug writes anything at the current level. Hot
+// paths check for it with an interface assertion, to skip building the
+// arguments of a line that is not written.
+func (l *slogLogger) DebugEnabled() bool {
+	return l.logger.Enabled(context.Background(), slog.LevelDebug)
 }
 
 // Info logs an info-level message.

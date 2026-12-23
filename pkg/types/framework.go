@@ -126,7 +126,7 @@ func (s MonoFrameworkState) String() string {
 type FrameworkHealth struct {
 	// Healthy indicates if the framework AND all modules are healthy.
 	// This is true only if the framework is running, NATS is healthy,
-	// and all modules that implement HealthAwareModule report healthy.
+	// and all modules that implement HealthCheckableModule report healthy.
 	Healthy bool `json:"healthy"`
 
 	// State represents the current framework lifecycle state
@@ -145,7 +145,7 @@ type FrameworkHealth struct {
 	JetStream *JetStreamHealth `json:"jetstream,omitempty"`
 
 	// Modules contains health status of each registered module, keyed by module name.
-	// Modules that don't implement HealthAwareModule will have SupportsHealth=false.
+	// Modules that don't implement HealthCheckableModule will have SupportsHealth=false.
 	Modules map[string]ModuleHealth `json:"modules"`
 
 	// Timestamp is when this health check was performed
@@ -179,7 +179,7 @@ type ModuleHealth struct {
 	Name string `json:"name"`
 
 	// Healthy indicates if the module is operating normally.
-	// Always false if SupportsHealth is false (module doesn't implement HealthAwareModule).
+	// Always true if SupportsHealth is false (module doesn't implement HealthCheckableModule).
 	Healthy bool `json:"healthy"`
 
 	// Message provides human-readable status description
@@ -189,7 +189,7 @@ type ModuleHealth struct {
 	// Nil if SupportsHealth is false.
 	Details map[string]any `json:"details,omitempty"`
 
-	// SupportsHealth indicates if the module implements HealthAwareModule.
-	// If false, the Healthy field is meaningless (always True) and Details will be nil.
+	// SupportsHealth indicates if the module implements HealthCheckableModule.
+	// If false, the Healthy field is meaningless (always true) and Details will be nil.
 	SupportsHealth bool `json:"supports_health"`
 }

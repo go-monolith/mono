@@ -9,6 +9,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	monoerrors "github.com/go-monolith/mono/pkg/errors"
@@ -18,11 +19,11 @@ import (
 
 // natsEventBus implements types.EventBus using NATS.
 type natsEventBus struct {
-	mu         sync.RWMutex
+	mu         sync.Mutex // guards js
 	conn       *nats.Conn
 	logger     types.Logger
-	runtimeCtx context.Context
-	js         *NatsJetStream // cached JetStream instance
+	runtimeCtx atomic.Pointer[context.Context] // read for every message; nil until set
+	js         *NatsJetStream                  // cached JetStream instance
 }
 
 // Compile-time interface check ensuring natsEventBus implements EventBusWithConn.
@@ -377,17 +378,13 @@ func (eb *natsEventBus) EventStream() (types.EventStream, error) {
 // SetRuntimeContext sets the context that will be passed to all message handlers.
 // When this context is cancelled, handlers can detect shutdown and terminate gracefully.
 func (eb *natsEventBus) SetRuntimeContext(ctx context.Context) {
-	eb.mu.Lock()
-	defer eb.mu.Unlock()
-	eb.runtimeCtx = ctx
+	eb.runtimeCtx.Store(&ctx)
 }
 
 // getRuntimeCtx returns the runtime context if set, otherwise returns context.Background().
 func (eb *natsEventBus) getRuntimeCtx() context.Context {
-	eb.mu.RLock()
-	defer eb.mu.RUnlock()
-	if eb.runtimeCtx != nil {
-		return eb.runtimeCtx
+	if ctx := eb.runtimeCtx.Load(); ctx != nil && *ctx != nil {
+		return *ctx
 	}
 	return context.Background()
 }

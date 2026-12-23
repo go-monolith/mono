@@ -187,8 +187,8 @@ func parseGateScript(content string) (module string, dirs []string, err error) {
 // The block is found by scanning for a top-level ignore key and collecting the
 // list entries that follow it. That is enough structure for a file of this
 // size and shape, and avoids taking on a YAML dependency for one assertion —
-// the foundation spec caps this module's dependencies at NATS and the standard
-// library. Exactly one such block must be present, since a duplicate key later
+// the foundation spec keeps this module's dependencies to the absolute minimum.
+// Exactly one such block must be present, since a duplicate key later
 // in the file is what Codecov would actually use.
 func parseCodecovIgnores(content string) ([]string, error) {
 	var (

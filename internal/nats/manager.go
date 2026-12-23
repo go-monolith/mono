@@ -470,7 +470,7 @@ func (m *natsManager) Start(ctx context.Context) error {
 	clientOpts := m.clientOptions()
 	if m.config.UseInProcessConn {
 		// Use in-process connection via net.Pipe
-		conn, err = nats.Connect("", append([]nats.Option{nats.InProcessServer(ns)}, clientOpts...)...)
+		conn, err = nats.Connect("", append([]nats.Option{nats.InProcessServer(inProcessProvider{ns})}, clientOpts...)...)
 		if err != nil {
 			ns.Shutdown()
 			m.server = nil

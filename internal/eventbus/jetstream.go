@@ -130,6 +130,15 @@ func (j *NatsJetStream) CreateOrUpdateConsumer(ctx context.Context, streamName s
 	return consumer, nil
 }
 
+// debugEnabled reports whether a Debug line would be written. Publishing asks
+// before it builds the arguments of its line, which are allocated on every
+// publish even when the level is off. A logger that cannot tell (one the
+// application supplied) always gets the line.
+func (j *NatsJetStream) debugEnabled() bool {
+	l, ok := j.logger.(interface{ DebugEnabled() bool })
+	return !ok || l.DebugEnabled()
+}
+
 // Publish publishes a message to JetStream synchronously.
 // Returns a PubAck with stream information on success.
 func (j *NatsJetStream) Publish(ctx context.Context, subject string, data []byte) (types.MsgPubAck, error) {
@@ -143,10 +152,12 @@ func (j *NatsJetStream) Publish(ctx context.Context, subject string, data []byte
 		return nil, fmt.Errorf("failed to publish to %s: %w", subject, err)
 	}
 
-	j.logger.Debug("Published to JetStream",
-		"subject", subject,
-		"stream", ack.Stream,
-		"sequence", ack.Sequence)
+	if j.debugEnabled() {
+		j.logger.Debug("Published to JetStream",
+			"subject", subject,
+			"stream", ack.Stream,
+			"sequence", ack.Sequence)
+	}
 
 	return &msgPubAck{ack: ack}, nil
 }
@@ -172,10 +183,12 @@ func (j *NatsJetStream) PublishMsg(ctx context.Context, msg *types.Msg) (types.M
 		return nil, fmt.Errorf("failed to publish message to %s: %w", msg.Subject, err)
 	}
 
-	j.logger.Debug("Published message to JetStream",
-		"subject", msg.Subject,
-		"stream", ack.Stream,
-		"sequence", ack.Sequence)
+	if j.debugEnabled() {
+		j.logger.Debug("Published message to JetStream",
+			"subject", msg.Subject,
+			"stream", ack.Stream,
+			"sequence", ack.Sequence)
+	}
 
 	return &msgPubAck{ack: ack}, nil
 }
