@@ -1,6 +1,6 @@
 # Development Guide
 
-This guide is for contributors and developers working on the Mono Framework codebase itself. For using the framework in your applications, see the [official documentation](docs/official/README.md).
+This guide is for contributors and developers working on the Mono Framework codebase itself. For using the framework in your applications, see the [official documentation](https://gomono.dev).
 
 ## Prerequisites
 
@@ -125,7 +125,7 @@ mono-framework/
 ├── test/integration/           # Integration tests
 ├── bench/                      # Performance benchmarks
 └── docs/                       # Documentation
-    ├── official/               # GitBook documentation
+    ├── official/               # Documentation site, https://gomono.dev (Astro Starlight)
     └── spec/                  # Design specifications
 ```
 
@@ -142,6 +142,7 @@ mono-framework/
 - All exported APIs must have comprehensive godoc comments
 - Comments should explain purpose, parameters, return values, and error conditions
 - Complex APIs should include usage examples
+- The user documentation is the site in `docs/official/`; preview it with `make docs-dev` and check it with `make docs-build` (see [its README](docs/official/README.md))
 
 ### Error Handling
 
@@ -178,7 +179,7 @@ mono-framework/
 ### Coverage Target
 
 - Maintain >80% code coverage for public APIs
-- See current coverage at [docs/official/extra/code-coverage.md](docs/official/extra/code-coverage.md)
+- See current coverage at [the code coverage page](docs/official/src/content/docs/extra/code-coverage.md)
 
 ## Pre-commit Hooks
 

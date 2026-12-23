@@ -86,5 +86,5 @@ Press Ctrl+C to shutdown...
 
 ## Next Steps
 
-- [Framework API - WithNATSConfigFile](../../docs/official/api/framework.md)
-- [Quick Start Guide](../../docs/official/getting-started/quickstart.md)
+- [Framework API - WithNATSConfigFile](../../docs/official/src/content/docs/api/framework.md)
+- [Quick Start Guide](../../docs/official/src/content/docs/getting-started/quickstart.md)

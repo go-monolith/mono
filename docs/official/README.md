@@ -1,119 +1,43 @@
-# 👋 Welcome
+# Documentation site
 
-Welcome to the Mono Framework documentation—a Go framework for building **distributed modular monolith** applications powered by NATS.io.
-
-{% hint style="info" %}
-These docs are for the **Mono Framework**. [GitHub Repository](https://github.com/go-monolith/mono)
-{% endhint %}
-
-## What is Mono Framework?
-
-Mono Framework enables building applications as a collection of loosely-coupled modules that communicate via NATS messaging. Start with a single binary monolith for simplicity, then scale horizontally to a distributed cluster when needed—**without changing your code**.
-
-Powered by NATS.io's distributed architecture, your application can seamlessly evolve from a single instance to a highly scalable distributed system.
-
-### Why Distributed Modular Monolith?
-
-| Approach | Development | Deployment | Scaling |
-|----------|-------------|------------|---------|
-| Traditional Monolith | Simple | Single binary | Vertical only |
-| Microservices | Complex | Many services | Horizontal |
-| **Distributed Modular Monolith** | **Simple** | **Single binary** | **Horizontal** |
-
-- **Develop** like a monolith: single codebase, simple debugging, no network complexity during development
-- **Deploy** like microservices: run multiple instances behind a load balancer, scale horizontally on demand
-- **Communicate** through NATS: modules use messaging patterns that work identically whether running in one process or distributed across a cluster
-
-### Key Features
-
-- **Distributed Modular Monolith** - Start simple, scale horizontally without code changes
-- **NATS.io Powered** - Built on NATS distributed messaging for high scalability and resilience
-- **Embedded NATS** - By default every instance runs its own NATS server; instances form a cluster with `WithNATSClustering` (or a NATS config file) for HA deployments, or connect to a NATS server you operate with `WithNATSExternalServer`
-- **Event-Driven Communication** - Publish/subscribe patterns for loose coupling
-- **Five Service Patterns** - Channel, Request-Reply, Queue Group, Stream Consumer, and Cron services
-- **JetStream Persistence** - Durable messaging with at-least-once delivery guarantees
-- **Lifecycle Management** - Automatic dependency resolution and ordered startup/shutdown
-- **Built-in Middleware** - Access logging, audit trails, and request ID injection
-- **Contrib Middleware** - JWT authentication and OpenTelemetry instrumentation from [go-monolith/contrib](contrib/README.md)
-- **Plugin System** - Extensible architecture for custom functionality
-
-## Quick Start
-
-### Installation
+The source of [gomono.dev](https://gomono.dev), built with [Astro](https://astro.build) and [Starlight](https://starlight.astro.build) and served by Cloudflare. It is a standalone Node.js project (22.23.4 or later) inside the Go repository.
 
 ```bash
-go get github.com/go-monolith/mono
+cd docs/official
+npm ci
+npm run dev      # http://localhost:4321, live reload, no search
+npm run build    # builds dist/ and checks every internal link and anchor
+npm run preview  # serves dist/ as Cloudflare does, redirects and search included
 ```
 
-### Basic Example
+`make docs-dev` and `make docs-build` do the same from the repository root.
 
-```go
-package main
+## Writing pages
 
-import (
-    "context"
-    "log"
-    "time"
+| Path | Holds |
+|------|-------|
+| `src/content/docs/` | The pages. `guides/testing.md` is `/guides/testing/`, `guides/index.md` is `/guides/` |
+| `sidebar.mjs` | The navigation. Add a new page here |
+| `public/_redirects`, `public/_headers` | Redirects and response headers. Add a redirect when a page moves |
+| `scripts/` | Link resolver, example sync and link check |
+| `astro.config.mjs`, `wrangler.jsonc` | Site and Cloudflare configuration |
 
-    "github.com/go-monolith/mono"
-)
+- **Title:** a page starts with frontmatter holding a `title` and a `description`. The title is rendered as the heading, so the text has no `# Heading` of its own.
+- **Links:** link to pages and repository files with relative file paths (`../api/container.md#dead-letters`), which also work on GitHub. The build turns them into site or GitHub URLs, and fails on a missing file or heading.
+- **Notes:** `:::note`, `:::tip`, `:::caution` and `:::danger`, closed with `:::`.
+- **Examples:** the pages under `/examples/` are copies of `examples/*/README.md`, made before each `dev` and `build`. Edit the README, and add a new example to `sidebar.mjs`.
 
-type GreetingModule struct{}
+## Deployment
 
-func (m *GreetingModule) Name() string              { return "greeting" }
-func (m *GreetingModule) Start(context.Context) error  { return nil }
-func (m *GreetingModule) Stop(context.Context) error   { return nil }
+The workflow [`docs-site.yaml`](../../.github/workflows/docs-site.yaml) builds the site for every pull request that touches it, and deploys it to Cloudflare on every such push to `main`. It can also be started by hand from the Actions tab.
 
-func main() {
-    app, err := mono.NewMonoApplication(
-        mono.WithLogLevel(mono.LogLevelInfo),
-        mono.WithShutdownTimeout(10*time.Second),
-    )
-    if err != nil {
-        log.Fatal(err)
-    }
+The site is a Cloudflare Worker without code (`gomono-docs`) that serves the files of `dist/`.
 
-    app.Register(&GreetingModule{})
+### One-time setup
 
-    if err := app.Start(context.Background()); err != nil {
-        log.Fatal(err)
-    }
+1. In the Cloudflare account that holds the `gomono.dev` zone, create an API token from the template **Edit Cloudflare Workers**, limited to that account and that zone.
+2. Add two repository secrets on GitHub (Settings → Secrets and variables → Actions): `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+3. If the zone has an `A`, `AAAA` or `CNAME` record for `gomono.dev`, delete it. The deploy creates its own and fails when one is in the way.
+4. Run the workflow. The first deploy creates the Worker, the DNS record and the certificate.
 
-    // Application is running with embedded NATS server...
-
-    app.Stop(context.Background())
-}
-```
-
-## Where Next
-
-| If you want to...                    | Start here                                                     |
-| ------------------------------------ | -------------------------------------------------------------- |
-| Set up the framework in your project | [📦 Installation](getting-started/installation.md)             |
-| Build your first module quickly      | [⚡ Quick Start](getting-started/quickstart.md)                |
-| Understand how to organize your app  | [📁 Project Structure](getting-started/project-structure.md)   |
-| Learn how modules work and their lifecycle | [Modules](core-concepts/modules.md)                      |
-| Let one module call another | [Services](core-concepts/services/README.md) |
-| Let modules react to what happens elsewhere | [Event Consumers](core-concepts/consumers/README.md) |
-| Choose between the communication patterns | [Inter-Module Communication](core-concepts/inter-module-communication.md) |
-| Understand the framework architecture | [Architecture](core-concepts/architecture.md)                 |
-| Add authentication or observability  | [🎁 Contrib Middleware](contrib/README.md)                    |
-| Look up API details                  | [📚 API Reference](api/README.md), or the [godoc](https://pkg.go.dev/github.com/go-monolith/mono) |
-| Read the source or report an issue   | [GitHub Repository](https://github.com/go-monolith/mono)       |
-
-### Examples
-
-| Example | Shows |
-| ------- | ----- |
-| [Basic](../../examples/basic/README.md) | Simple "Hello World" module |
-| [Multi-Module](../../examples/multi-module/README.md) | Order system with dependencies and service patterns |
-| [Analytics](../../examples/analytics/README.md) | Channel-based services for high-performance communication |
-| [Event Emitter](../../examples/event-emitter/README.md) | Event publishing and consumption patterns |
-| [Cron Scheduler](../../examples/cron-scheduler/README.md) | Server-scheduled cron services |
-| [NATS Config](../../examples/nats-config/README.md) | NATS config file with programmatic overrides |
-| [AutoTLS](../../examples/auto-tls/README.md) | Let's Encrypt certificates for the client listener |
-| [Kubernetes Cluster](../../examples/k8s-cluster/README.md) | Clustered JetStream on Kubernetes |
-
----
-
-Ready to get started? Head to [Installation](getting-started/installation.md).
+To roll back, run `npx wrangler rollback` in this folder, or use the Worker's Deployments tab.

@@ -191,10 +191,10 @@ For security best practices and vulnerability reporting, see [SECURITY.md](SECUR
 
 | Resource | Description |
 |----------|-------------|
-| [**Official Documentation**](docs/official/README.md) | Complete framework guide (GitBook format) |
-| [Quick Start Guide](docs/official/getting-started/quickstart.md) | Get started in 5 minutes |
-| [Core Concepts](docs/official/core-concepts/README.md) | Modules, services, and architecture |
-| [API Reference](docs/official/api/README.md) | Detailed API documentation |
+| [**Official Documentation**](https://gomono.dev) | Complete framework guide ([source](docs/official/README.md)) |
+| [Quick Start Guide](https://gomono.dev/getting-started/quickstart/) | Get started in 5 minutes |
+| [Core Concepts](https://gomono.dev/core-concepts/) | Modules, services, and architecture |
+| [API Reference](https://gomono.dev/api/) | Detailed API documentation |
 | [Go Documentation](https://pkg.go.dev/github.com/go-monolith/mono) | Generated godoc reference |
 | [Examples](examples/) | Runnable example applications |
 

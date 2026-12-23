@@ -2,6 +2,9 @@ module github.com/go-monolith/mono
 
 go 1.27.0
 
+// Dependencies of the documentation site; npm packages may contain Go files.
+ignore ./docs/official/node_modules
+
 require (
 	github.com/google/uuid v1.6.0
 	github.com/nats-io/jwt/v2 v2.9.1

@@ -1,0 +1,103 @@
+name: docs-site
+
+# Builds the documentation site (docs/official) for pull requests and deploys
+# it to Cloudflare (https://gomono.dev) on pushes to main. The one-time setup is
+# described in docs/official/README.md.
+
+on:
+  pull_request:
+    paths: &paths
+      - 'docs/official/**'
+      # Rendered as pages of the site.
+      - 'examples/*/README.md'
+      - '.github/workflows/docs-site.yaml'
+  push:
+    branches: [ main ]
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: docs/official
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # The "Last updated" dates come from the git history.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: docs/official/.nvmrc
+          cache: npm
+          cache-dependency-path: docs/official/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build and check links
+        run: npm run build
+
+      - name: Validate the Cloudflare configuration
+        run: npx wrangler deploy --dry-run
+
+      - name: Keep the built site for the deploy job
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: docs-site
+          path: docs/official/dist
+          if-no-files-found: error
+          retention-days: 7
+
+  deploy:
+    needs: build
+    # A manual run on another branch builds only.
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: gomono.dev
+      url: https://gomono.dev
+    # A deploy that has started is finished; of the waiting ones only the
+    # newest runs.
+    concurrency:
+      group: docs-site-deploy
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: docs/official
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: docs/official/.nvmrc
+          cache: npm
+          cache-dependency-path: docs/official/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: docs-site
+          path: docs/official/dist
+
+      - name: Deploy to Cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::Set the repository secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID (see docs/official/README.md)"
+            exit 1
+          fi
+          npx wrangler deploy

@@ -38,7 +38,7 @@ BUILD_FLAGS := -v
 TEST_FLAGS := -v -race
 BENCH_FLAGS := -benchmem
 
-.PHONY: help test test-short test-all test-coverage test-coverage-ci test-coverage-check test-verbose lint lint-go lint-actions lint-fix fmt vet build clean bench bench-json bench-json-inprocess bench-json-socket install install-tools install-actionlint check mod-tidy mod-download mod-verify pre-commit test-integration
+.PHONY: help test test-short test-all test-coverage test-coverage-ci test-coverage-check test-verbose lint lint-go lint-actions lint-fix fmt vet build clean bench bench-json bench-json-inprocess bench-json-socket install install-tools install-actionlint check mod-tidy mod-download mod-verify pre-commit test-integration docs-dev docs-build
 
 # Default target
 .DEFAULT_GOAL := help
@@ -195,6 +195,14 @@ clean:
 # Run all quality checks
 check: fmt vet lint test-short
 	@echo "✓ All checks passed!"
+
+# Preview the documentation site (docs/official) with live reload; needs Node.js
+docs-dev:
+	@cd docs/official && npm ci && npm run dev
+
+# Build the documentation site and check its links, as CI does
+docs-build:
+	@cd docs/official && npm ci && npm run build
 
 # Tidy go.mod and go.sum
 mod-tidy:

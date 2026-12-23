@@ -392,7 +392,7 @@ An object is stored as chunk messages followed by a metadata message. Chunks no 
 - Not covered: uploads of one name from several instances at once, and an instance that dies during an upload.
 - Chunks left behind earlier are not removed automatically.
 
-See the plugin documentation (`docs/official/plugins/fs-jetstream.md`) for details.
+See the [plugin documentation](https://gomono.dev/plugins/fs-jetstream/) for details.
 
 ## Plugin Lifecycle
 
