@@ -302,7 +302,7 @@ type HealthCheckableModule interface {
 }
 
 // HealthStatus represents module health.
-// Used by HealthAwareModule to report operational status.
+// Used by HealthCheckableModule to report operational status.
 type HealthStatus struct {
 	// Healthy indicates if the module is operating normally
 	Healthy bool `json:"healthy"`
@@ -324,8 +324,9 @@ type HealthStatus struct {
 // This module require EventBusAwareModule interface in order to publish events to EventBus
 //
 // EmitEvents is called during framework initialization:
-//   - After SetEventBus (require EventBusAwareModule)
-//   - Before module Start()
+//   - Before SetEventBus, RegisterServices and Start of any regular module
+//     (plugins and middleware have already started), so it must not use the
+//     event bus or anything Start sets up
 //   - Before consumer modules can register event handlers
 //
 // This ensures all event definitions are available when consumer modules start.
@@ -350,7 +351,7 @@ type EventEmitterModule interface {
 	EventBusAwareModule
 
 	// EmitEvents returns all base event definitions this module can emit.
-	// Called during framework initialization (after SetEventBus, before Start).
+	// Called during framework initialization (before SetEventBus and Start of any regular module).
 	// The method name clearly indicates the module's intent: declaring what events it emits.
 	//
 	// Use eventDef.ToBase() to convert generic EventDefinition[T] to BaseEventDefinition.

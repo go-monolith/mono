@@ -40,8 +40,9 @@ type Pool struct {
 	cond       *sync.Cond // signalled when a queued job is taken or the pool closes
 	maxWorkers int
 	maxPending int
-	active     int   // running workers
-	pending    []Job // waiting jobs, oldest first
+	active     int      // workers, running or started and not running yet
+	unstarted  int      // workers started whose goroutine has not run yet; the queue holds one job for each
+	pending    jobQueue // jobs not taken by a worker yet, oldest first
 	closed     bool
 	wg         sync.WaitGroup // tracks worker goroutines
 
@@ -89,12 +90,24 @@ func (p *Pool) Submit(job Job, wait bool) error {
 		}
 		if p.active < p.maxWorkers {
 			p.active++
-			p.wg.Add(1)
-			go p.worker(job)
+			p.unstarted++
+			p.pending.push(job)
+			p.startWorker()
 			return nil
 		}
-		if len(p.pending) < p.maxPending {
-			p.pending = append(p.pending, job)
+		if p.waiting() < p.maxPending {
+			p.pending.push(job)
+			// With few processors a new goroutine can wait milliseconds
+			// for its turn, behind goroutines that keep waking each other
+			// (client, server, subscription). Messages arrive faster than
+			// that, and would be rejected with a handler that has nothing
+			// to do. So when half of the queue is taken and a worker has
+			// still not run, a second goroutine is started: the first of
+			// the two to run becomes the worker, the other ends. This
+			// makes such rejections rarer; it cannot rule them out.
+			if p.unstarted > 0 && p.waiting() == (p.maxPending+1)/2 {
+				p.startWorker()
+			}
 			return nil
 		}
 		if !wait {
@@ -104,24 +117,40 @@ func (p *Pool) Submit(job Job, wait bool) error {
 	}
 }
 
-// worker runs job, then keeps taking queued jobs until the queue is empty.
-func (p *Pool) worker(job Job) {
+// waiting returns the number of jobs that wait for a busy worker: those in
+// the queue without the ones an unstarted worker is about to take. The caller
+// holds p.mu.
+func (p *Pool) waiting() int { return p.pending.len() - p.unstarted }
+
+// startWorker starts a goroutine for an unstarted worker. The caller holds p.mu.
+func (p *Pool) startWorker() {
+	p.wg.Add(1)
+	go p.worker()
+}
+
+// worker takes the place of an unstarted worker, runs the oldest job, and
+// keeps taking queued jobs until none is waiting. It returns at once when
+// other goroutines have taken every such place (see Submit).
+func (p *Pool) worker() {
 	defer p.wg.Done()
+	p.mu.Lock()
+	if p.unstarted == 0 {
+		p.mu.Unlock()
+		return
+	}
+	p.unstarted--
+	job := p.pending.pop()
+	p.mu.Unlock()
 	for {
 		p.run(job)
 
 		p.mu.Lock()
-		if len(p.pending) == 0 {
+		if p.waiting() == 0 {
 			p.active--
 			p.mu.Unlock()
 			return
 		}
-		job = p.pending[0]
-		p.pending[0] = nil // release the reference held by the backing array
-		p.pending = p.pending[1:]
-		if len(p.pending) == 0 {
-			p.pending = nil // let the backing array be collected
-		}
+		job = p.pending.pop()
 		p.cond.Signal() // a queue slot freed up
 		p.mu.Unlock()
 	}
@@ -146,7 +175,7 @@ func (p *Pool) run(job Job) {
 func (p *Pool) Stats() (active, pending int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.active, len(p.pending)
+	return p.active, p.waiting()
 }
 
 // Close stops the pool from accepting jobs, wakes up blocked Submit calls,
@@ -158,7 +187,7 @@ func (p *Pool) Close(ctx context.Context) error {
 	p.mu.Lock()
 	p.closed = true
 	p.cond.Broadcast()
-	idle := p.active == 0 && len(p.pending) == 0
+	idle := p.active == 0 && p.waiting() == 0
 	p.mu.Unlock()
 	// An idle pool has nothing to wait for. This is decided before the select
 	// below so that a context that is already done never reports an idle

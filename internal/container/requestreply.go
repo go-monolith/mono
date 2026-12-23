@@ -156,12 +156,18 @@ func setDeadlineHeaders(ctx context.Context, msg *types.Msg) {
 	if msg.Header == nil {
 		msg.Header = make(types.Header)
 	}
-	msg.Header.Set(types.HeaderDeadline, strconv.FormatInt(deadline.UnixMilli(), 10))
-	remaining := time.Until(deadline).Milliseconds()
-	if remaining < 0 {
-		remaining = 0
-	}
-	msg.Header.Set(types.HeaderTimeout, strconv.FormatInt(remaining, 10))
+	remaining := max(time.Until(deadline).Milliseconds(), 0)
+
+	// Both numbers share one string and both header values one array, which
+	// saves two allocations on every call. The values are capped to their one
+	// element, so appending to one (Header.Add style) cannot reach the other.
+	var buf [40]byte // two int64 in decimal, sign included
+	digits := strconv.AppendInt(buf[:0], deadline.UnixMilli(), 10)
+	split := len(digits)
+	text := string(strconv.AppendInt(digits, remaining, 10))
+	values := []string{text[:split], text[split:]}
+	msg.Header[types.HeaderDeadline] = values[0:1:1]
+	msg.Header[types.HeaderTimeout] = values[1:2:2]
 }
 
 // cloneHeader returns a copy of h with its own map and value slices, never
