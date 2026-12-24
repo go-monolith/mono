@@ -1,4 +1,4 @@
-# Short URLs, taken over from the GitBook configuration.
+# Short URLs.
 /installation /getting-started/installation/ 301
 /installation/ /getting-started/installation/ 301
 /quickstart /getting-started/quickstart/ 301
