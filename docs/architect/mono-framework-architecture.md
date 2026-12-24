@@ -1,557 +1,168 @@
 # Mono Framework Architecture
 
-This document provides a comprehensive overview of the Mono Framework architecture, including component diagrams, module lifecycle, service patterns, and naming conventions.
+An overview of how the framework is built: components, lifecycle, and how modules talk to each other. The rules, limits and reasons are in the [foundation specification](../spec/foundation.md); API details are in the godoc.
 
-## Table of Contents
+## Overview
 
-- [High-Level Architecture](#high-level-architecture)
-- [Layered Architecture](#layered-architecture)
-- [Module Lifecycle](#module-lifecycle)
-- [Service Communication Patterns](#service-communication-patterns)
-- [Event System](#event-system)
-- [Subject Naming Conventions](#subject-naming-conventions)
-- [Sequence Diagrams](#sequence-diagrams)
-
-## High-Level Architecture
-
-The Mono Framework implements a modular monolith architecture where all modules run in a single process but communicate through an embedded NATS message queue, providing loose coupling and clear boundaries.
+All modules run in one process and communicate through NATS, embedded by default. Module code does not change when the application connects to an external NATS instead (`WithNATSExternalServer`).
 
 ```
-+------------------------------------------------------+
-|                  Mono Application                    |
-|  +------------------------------------------------+  |
-|  |             Application Modules                |  |
-|  |  +------------+ +------------+ +------------+  |  |
-|  |  |   Order    | |  Payment   | |   Notif.   |  |  |
-|  |  |   Module   | |   Module   | |   Module   |  |  |
-|  |  +------------+ +------------+ +------------+  |  |
-|  +------------------------------------------------+  |
-|                         |                            |
-|  +------------------------------------------------+  |
-|  |               Framework Core                   |  |
-|  |  ServiceContainer | EventBus | EventRegistry   |  |
-|  +------------------------------------------------+  |
-|                         |                            |
-|  +------------------------------------------------+  |
-|  |            Embedded NATS Server                |  |
-|  |         (Core + JetStream Optional)            |  |
-|  +------------------------------------------------+  |
-+------------------------------------------------------+
+┌──────────────────────────────────────────────────────────────┐
+│ Application: your modules, middleware and plugins            │
+│   order          payment          notification          ...  │
+└──────────────────────────────┬───────────────────────────────┘
+                               │ dependency views, scoped event bus
+┌──────────────────────────────▼───────────────────────────────┐
+│ Framework                                                    │
+│   MonoApplication    ServiceContainer    EventBus            │
+│   lifecycle          EventRegistry       worker pools        │
+│   middleware chain   boundary checks     Logger              │
+└──────────────────────────────┬───────────────────────────────┘
+                               │ in-process connection
+┌──────────────────────────────▼───────────────────────────────┐
+│ NATS server (embedded, or external)                          │
+│   Core: publish/subscribe, request-reply, queue groups       │
+│   JetStream (optional): streams, schedules, KV, object store │
+└──────────────────────────────────────────────────────────────┘
 ```
 
-### Key Components
+| Component | Purpose | Code |
+|-----------|---------|------|
+| `MonoApplication` | Registration, `Start`/`Stop`, health, stats, boundary reports | `internal/app` |
+| Lifecycle manager | Starts and stops modules, runs handlers, sets up streams, consumers and schedules | `internal/lifecycle` |
+| `ServiceContainer` | One per module: registers its services, creates clients for them | `internal/container` |
+| `EventBus` | Publish/subscribe, request-reply, access to JetStream; scoped to each module | `internal/eventbus` |
+| `EventRegistry` | Event definitions and consumer registrations | `internal/registry` |
+| Boundary recorder | Records how modules use each other and detects violations | `internal/boundary` |
+| Worker pools | Bounded concurrency per service and event consumer | `internal/workerpool` |
+| NATS manager | Embedded server, client connection, TLS, clustering | `internal/nats` |
 
-| Component | Purpose |
-|-----------|---------|
-| **MonoApplication** | Main entry point for framework initialization and lifecycle |
-| **Module** | Self-contained unit of business logic with lifecycle management |
-| **ServiceContainer** | Dependency injection and service registration per module |
-| **EventBus** | NATS-backed messaging abstraction for pub/sub |
-| **EventRegistry** | Event definitions and consumer registrations (EDA) |
-| **Embedded NATS** | In-process message broker with optional JetStream |
+`pkg/` is the public API and never imports `internal/`. The full tree is in the foundation spec under [Directory Structure](../spec/foundation.md#directory-structure).
 
-## Layered Architecture
+## Modules
 
-The framework follows a strict layered architecture with clear separation of concerns.
+A module implements `Module` (`Name`, `Start`, `Stop`) and any of these optional interfaces:
 
-```
-+---------------------------------------------------------------------+
-|                        Application Layer                            |
-|                                                                     |
-|  Your modules implementing mono.Module and optional interfaces:     |
-|  - DependentModule       (declare dependencies)                     |
-|  - ServiceProviderModule (register services)                        |
-|  - EventBusAwareModule   (pub/sub messaging)                        |
-|  - EventEmitterModule    (emit typed events)                        |
-|  - EventConsumerModule   (consume events)                           |
-|  - HealthCheckableModule (health reporting)                         |
-|  - PluginModule          (framework extensions)                     |
-+---------------------------------------------------------------------+
-                                   |
-                                   v
-+---------------------------------------------------------------------+
-|                         Framework Layer                             |
-|                                                                     |
-|  +------------------+ +------------------+ +---------------------+  |
-|  | ServiceContainer | |     EventBus     | |   EventRegistry     |  |
-|  |                  | |                  | |                     |  |
-|  | - Channel        | | - Publish        | | - RegisterEvent     |  |
-|  | - RequestReply   | | - Subscribe      | | - GetEventByName    |  |
-|  | - QueueGroup     | | - Request        | | - RegisterConsumer  |  |
-|  | - StreamConsumer | | - QueueSubscribe | | - StreamConsumer    |  |
-|  +------------------+ +------------------+ +---------------------+  |
-|                                                                     |
-|  +------------------+ +------------------+ +---------------------+  |
-|  | Module Registry  | |  Event Registry  | | Lifecycle Manager   |  |
-|  +------------------+ +------------------+ +---------------------+  |
-+---------------------------------------------------------------------+
-                                   |
-                                   v
-+---------------------------------------------------------------------+
-|                      Infrastructure Layer                           |
-|                                                                     |
-|  +---------------------------------------------------------------+  |
-|  |                   Embedded NATS Server                        |  |
-|  |                                                               |  |
-|  |  +----------------+  +-------------------------------------+  |  |
-|  |  |   NATS Core    |  |            JetStream                |  |  |
-|  |  |                |  |                                     |  |  |
-|  |  | - Pub/Sub      |  | - Streams (persistence)             |  |  |
-|  |  | - Request/Reply|  | - Consumers (durable pull)          |  |  |
-|  |  | - Queue Groups |  | - KV Store (key-value)              |  |  |
-|  |  +----------------+  | - Object Store (file storage)       |  |  |
-|  |                      +-------------------------------------+  |  |
-|  +---------------------------------------------------------------+  |
-+---------------------------------------------------------------------+
-```
+| Interface | Adds | Use |
+|-----------|------|-----|
+| `DependentModule` | `Dependencies`, `SetDependencyServiceContainer` | Call other modules |
+| `ServiceProviderModule` | `RegisterServices` | Offer services |
+| `ServiceConsumerModule` | `ConsumeServices` | Declare the contracts it calls, checked at start |
+| `EventBusAwareModule` | `SetEventBus` | Use the event bus |
+| `EventEmitterModule` | `EmitEvents` (and `SetEventBus`) | Declare the events it emits |
+| `EventConsumerModule` | `RegisterEventConsumers` | Handle events |
+| `HealthCheckableModule` | `Health` | Report health |
+| `JetStreamRequiredModule` | `RequiresJetStream` | Fail the start without JetStream |
+| `UsePluginModule` | `SetPlugin` | Receive plugins |
 
-### Package Structure
+Two more kinds are registered like modules but run outside the dependency order:
 
-```
-mono-framework/
-├── pkg/                           # PUBLIC API
-│   ├── types/                     # Interfaces & types
-│   ├── errors/                    # Error types
-│   └── helper/                    # Convenience functions
-│
-├── internal/                      # PRIVATE IMPLEMENTATION
-│   ├── app/                       # Framework lifecycle
-│   ├── container/                 # ServiceContainer impl
-│   ├── eventbus/                  # EventBus impl
-│   ├── lifecycle/                 # Module ordering
-│   ├── logger/                    # Logger impl
-│   ├── middleware/                # Middleware chain
-│   ├── nats/                      # NATS server setup
-│   └── registry/                  # Module & event registry
-│
-├── middleware/                    # BUILT-IN MIDDLEWARE
-│   ├── accesslog/                 # Access logging
-│   ├── audit/                     # Security auditing
-│   └── requestid/                 # Request ID propagation
-│
-└── plugin/                        # BUILT-IN PLUGINS
-    ├── fs-jetstream/              # File storage
-    └── kv-jetstream/              # Key-value storage
-```
+- **`PluginModule`** starts first and stops last. Built in: `kv-jetstream`, `fs-jetstream`.
+- **`MiddlewareModule`** starts after the plugins and hooks into module lifecycle, registrations and outgoing messages. Built in: `requestid`, `accesslog`, `audit`.
 
-## Module Lifecycle
+How to structure a module: [Hexagonal Architecture Guide](hexagonal-architecture.md).
 
-Modules have a well-defined lifecycle managed by the framework. The initialization sequence is strictly ordered per module.
+## Lifecycle
 
-### Initialization Sequence
+### Start
 
-```
-                 Framework Start
-                       |
-                       v
-        +-----------------------------+
-        |  1. Resolve Dependencies    |
-        |     (Topological Sort)      |
-        +-----------------------------+
-                       |
-                       v
-        +-----------------------------+
-        |  2. BindModule(container)   |
-        |     (ServiceContainer)      |
-        +-----------------------------+
-                       |
-                       v
-        +-----------------------------+
-        |  3. SetDependencyService    |
-        |     Container(dep, cont)    |
-        |     (For each dependency)   |
-        +-----------------------------+
-                       |
-                       v
-        +-----------------------------+
-        |  4. SetEventBus(bus)        |
-        |     (If EventBusAwareModule)|
-        +-----------------------------+
-                       |
-                       v
-        +-----------------------------+
-        |  5. RegisterServices(cont)  |
-        |     (If ServiceProvider)    |
-        +-----------------------------+
-                       |
-                       v
-        +-----------------------------+
-        |  6. EmitEvents()            |
-        |     (If EventEmitterModule) |
-        +-----------------------------+
-                       |
-                       v
-        +-----------------------------+
-        |  7. RegisterEventConsumers  |
-        |     (If EventConsumerModule)|
-        +-----------------------------+
-                       |
-                       v
-        +-----------------------------+
-        |  8. Start(ctx)              |
-        |     (Module initialization) |
-        +-----------------------------+
-                       |
-                       v
-        +-----------------------------+
-        |  9. Setup NATS Subscriptions|
-        |     (For registered services)|
-        +-----------------------------+
-                       |
-                       v
-                 Module Running
-```
+1. Wait for JetStream, when it is enabled.
+2. Start plugins, then middleware.
+3. Resolve the dependency order and collect `EmitEvents()` of every module.
+4. For each module, in dependency order:
+   1. Create its `ServiceContainer`
+   2. `SetPlugin`
+   3. `SetDependencyServiceContainer`
+   4. Validate `ConsumeServices()`
+   5. `SetEventBus`
+   6. `RegisterServices`
+   7. `RegisterEventConsumers`
+   8. `Start`
+5. Start the channel service routers.
+6. Create NATS subscriptions, streams, consumers and schedules.
 
-### Shutdown Sequence
+Services answer only after step 6, so a module cannot call another one from its `Start`. When a step fails, everything started is stopped in reverse order and `Start` may be called again.
 
-```
-                 Shutdown Signal
-                       |
-                       v
-        +-----------------------------+
-        |  1. Stop Accepting Work     |
-        +-----------------------------+
-                       |
-                       v
-        +-----------------------------+
-        |  2. Drain NATS Subscriptions|
-        |     (With timeout)          |
-        +-----------------------------+
-                       |
-                       v
-        +-----------------------------+
-        |  3. Stop Modules            |
-        |     (Reverse dependency     |
-        |      order)                 |
-        +-----------------------------+
-                       |
-                       v
-        +-----------------------------+
-        |  4. Close NATS Connection   |
-        +-----------------------------+
-                       |
-                       v
-        +-----------------------------+
-        |  5. Stop NATS Server        |
-        +-----------------------------+
-                       |
-                       v
-                 Shutdown Complete
-```
+### Stop
 
-### Module Interface Hierarchy
+1. Fetch loops take no new batches; their running handlers finish.
+2. Subscriptions are drained and worker pools emptied, module by module in reverse dependency order.
+3. The runtime context that handlers receive is cancelled.
+4. Modules stop in reverse dependency order, then middleware, then plugins.
+5. The NATS connection is drained and the embedded server stopped.
 
-```
-                     +------------------+
-                     |      Module      |  (Required)
-                     | Name() string    |
-                     | Start(ctx) error |
-                     | Stop(ctx) error  |
-                     +------------------+
-                             |
-          +------------------+------------------+
-          |                  |                  |
-          v                  v                  v
-+------------------+ +------------------+ +--------------------+
-| DependentModule  | |ServiceProvider   | |EventBusAwareModule |
-| Dependencies()   | |Module            | |SetEventBus(bus)    |
-| SetDependency... | |RegisterServices()| +--------------------+
-+------------------+ +------------------+           |
-                                                   v
-                      +----------------------------+----------------------------+
-                      |                            |                            |
-                      v                            v                            v
-             +----------------+          +------------------+          +-------------------+
-             |EventEmitterMod |          |EventConsumerMod  |          |HealthCheckableMod |
-             |EmitEvents()    |          |RegisterEvent...  |          |Health(ctx)        |
-             +----------------+          +------------------+          +-------------------+
-```
+Timeouts and a `Stop` that does not return: [Starting and Stopping](../spec/foundation.md#starting-and-stopping).
 
-## Service Communication Patterns
+## Communication
 
-The framework provides four distinct patterns for inter-module communication. Each pattern suits different use cases.
+### Services
 
-### Pattern Comparison
+A service has one provider. The caller must declare the provider as a dependency.
 
-| Pattern | Latency | Durability | Load Balanced | Use Case |
-|---------|---------|------------|---------------|----------|
-| **Channel** | ~us | None | No | In-process, bidirectional |
-| **Request-Reply** | ~1ms | None | No | Synchronous RPC calls |
-| **Queue Group** | ~1ms | None | Yes | Async work distribution |
-| **Stream Consumer** | ~1ms | JetStream | Yes | Durable message processing |
+| Kind | Use it for | Delivery | Answer |
+|------|------------|----------|--------|
+| **Channel** | Lowest latency (~µs), bidirectional, always in-process | Go channel | Through the channel |
+| **Request-reply** | A result the caller waits for (~1ms) | At most once | Response or error |
+| **Queue group** | Asynchronous work, one instance per group handles a message | At most once, no redelivery | ACK that the message was accepted (default mode) |
+| **Stream consumer** | Work that must survive a restart; batches | At least once (JetStream) | Stored in the stream |
+| **Cron** | Recurring or one-shot jobs, one occurrence across the cluster | At least once (JetStream) | None |
 
-### Channel Services
+Request-reply, queue group and stream consumer services are declared once as a typed contract, which provider and caller share:
 
-For in-process bidirectional communication with lowest latency.
-
-```
-+-------------+                  +-------------+
-|  Module A   |                  |  Module B   |
-|             |  Chan<Request>   |             |
-|  Client     | ---------------> |  Handler    |
-|             |                  |             |
-|             | <--------------- |             |
-|             |  Chan<Response>  |             |
-+-------------+                  +-------------+
-
-Use when:
-- Need lowest possible latency (~microseconds)
-- Communication is always in-process
-- Bidirectional streaming is required
-```
-
-### Request-Reply Services
-
-For synchronous inter-module calls via NATS.
-
-```
-+-------------+        NATS        +-------------+
-|  Module A   |                    |  Module B   |
-|             |  Request           |             |
-|  Client     | -----------------> |  Handler    |
-|             |  services.b.svc    |             |
-|             |                    |             |
-|             | <----------------- |             |
-|             |  Response          |             |
-+-------------+                    +-------------+
-
-Use when:
-- Need synchronous request/response pattern
-- Caller needs immediate result
-- Error propagation to caller is required
-```
-
-### Queue Group Services
-
-For load-balanced async processing.
-
-```
-+-------------+        NATS        +-------------+
-|  Module A   |                    |  Module B   |
-|             |  Message           |  (Worker 1) |
-|  Client     | -----------------> |  Handler    |
-|             |  services.b.svc    +-------------+
-|             |        |
-|             |        |           +-------------+
-|             |        +---------> |  Module B   |
-|             |                    |  (Worker 2) |
-+-------------+                    |  Handler    |
-                                   +-------------+
-
-Use when:
-- Fire-and-forget semantics acceptable
-- Need horizontal scaling across workers
-- No response needed from handler
-```
-
-### Stream Consumer Services
-
-For durable message processing with JetStream.
-
-```
-+-------------+     JetStream      +-------------+
-|  Module A   |                    |  Module B   |
-|             |  Publish           |             |
-|  Publisher  | -----> [Stream] -> |  Consumer   |
-|             |        (persisted) |  (Pull)     |
-|             |                    |             |
-|             |                    |  Ack/Nak    |
-+-------------+                    +-------------+
-
-Use when:
-- Message durability is required
-- At-least-once delivery is needed
-- Message replay capability is needed
-- Batch processing is beneficial
-```
-
-## Event System
-
-The event system enables broadcast communication between modules using typed events.
-
-### Event Flow
-
-```
-+------------------+        +-------------------+        +------------------+
-|  Emitter Module  |        |   Event Registry  |        | Consumer Module  |
-|                  |        |                   |        |                  |
-| EmitEvents()     | -----> | Store definitions | <----- | GetEventByName() |
-| returns []Event  |        |                   |        | returns Event    |
-|                  |        |                   |        |                  |
-| eventBus.Publish | -----> |   NATS Pub/Sub    | -----> | Handler(msg)     |
-| (subject, data)  |        |   or JetStream    |        |                  |
-+------------------+        +-------------------+        +------------------+
-```
-
-### Event Patterns
-
-**NATS Core Events** (Fire-and-Forget):
 ```go
-// Emitter declares event
-func (m *OrderModule) EmitEvents() []mono.BaseEventDefinition {
-    return []mono.BaseEventDefinition{
-        OrderCreatedV1.ToBase(),
-    }
-}
+// payment/contract
+var Process = helper.RequestReplyService[ProcessPaymentRequest, ProcessPaymentResponse]("payment", "process")
 
-// Consumer registers handler
-func (m *NotificationModule) RegisterEventConsumers(registry mono.EventRegistry) error {
-    eventDef, _ := registry.GetEventByName("OrderCreated", "v1", "order")
-    return registry.RegisterEventConsumer(eventDef, m.handleOrderCreated, m)
-}
+// provider, in RegisterServices
+return contract.Process.Register(container, m.process)
+
+// caller, with the container received for "payment"
+resp, err := paymentcontract.Process.Call(ctx, container, req)
 ```
 
-**JetStream Events** (Durable):
+```
+caller            NATS             worker pool        handler
+  │── request ─────▶│                   │                │
+  │                 │── dispatch ──────▶│── run ────────▶│
+  │◀── response or error ───────────────┴────────────────│
+```
+
+A full worker pool rejects the request with `ErrServiceOverloaded`. The caller's deadline travels with the request and bounds the handler's context.
+
+### Events
+
+An event has one emitter and any number of consumers, which the emitter does not know.
+
 ```go
-// Consumer registers durable handler with batch processing
-err := helper.RegisterTypedEventStreamConsumer(
-    registry,
-    order.OrderCreatedV1,
-    types.StreamConsumerConfig{
-        Stream: types.StreamConfig{Name: "order-events"},
-        Fetch:  types.FetchConfig{BatchSize: 10},
-    },
-    m.handleOrderBatch,
-    m,
-)
+// order/contract
+var OrderCreatedV1 = helper.EventDefinition[OrderCreatedEvent]("order", "OrderCreated", "v1")
+
+// emitter: declared in EmitEvents(), then published
+err := contract.OrderCreatedV1.Publish(bus, event, nil)
+
+// consumer, in RegisterEventConsumers
+return helper.RegisterTypedEventConsumer(registry, ordercontract.OrderCreatedV1, m.handleOrderCreated, m)
 ```
 
-## Subject Naming Conventions
+| Consumer | Registered with | Delivery |
+|----------|-----------------|----------|
+| **Event consumer** | `helper.RegisterTypedEventConsumer` | NATS Core: low latency, lost when nobody listens |
+| **Event stream consumer** | `helper.RegisterTypedEventStreamConsumer` | JetStream: persistent, batches, at least once, acknowledged by the handler |
 
-The framework enforces standardized subject naming to prevent conflicts and ensure consistency.
-
-### Subject Patterns
+## Subjects
 
 | Category | Pattern | Example |
 |----------|---------|---------|
-| **Services** | `services.<module>.<service>` | `services.payment.process` |
-| **Events** | `events.<domain>.<version>.<event-type>` | `events.order.v1.created` |
-| **Internal** | `_mono.<component>.<operation>` | `_mono.health.ping` |
+| Service | `services.<module>.<service>` | `services.payment.process` |
+| Event | `events.<module>.<version>.<event-name>` | `events.order.v1.order-created` |
+| Framework | `_mono.` (reserved), `mono.delayed.`, `mono.dead-letter.`, `mono.dead-letter-cleanup.` | `mono.dead-letter.<stream>.<consumer>` |
 
-### Naming Rules
+Tokens are kebab-case. Wildcards are allowed in subscriptions only, for example `events.order.>`.
 
-1. **Lowercase with hyphens** (kebab-case): `order-processing`, not `orderProcessing`
-2. **No spaces or special characters** except `.`, `-`, `*`, `>`
-3. **Wildcards in subscriptions only**: `events.order.>` for all order events
-4. **Reserved prefix**: `_mono.*` for internal framework use
+## See Also
 
-### Service Subject Construction
-
-```
-services.{module-name}.{service-name}
-
-Examples:
-  services.payment.process-payment     (RequestReply)
-  services.notification.send-email     (QueueGroup)
-  services.analytics.page-views        (StreamConsumer)
-```
-
-### Event Subject Construction
-
-```
-events.{module-name}.{version}.{event-name}
-
-Examples:
-  events.order.v1.order-created
-  events.user.v1.user-registered
-  events.payment.v2.payment-completed
-```
-
-## Sequence Diagrams
-
-### Application Startup
-
-```
-  Main        Framework     NATS       Module A     Module B
-   |              |          |            |            |
-   | NewMonoApp() |          |            |            |
-   |------------->|          |            |            |
-   |              | Start    |            |            |
-   |              | Server   |            |            |
-   |              |--------->|            |            |
-   |              |          |            |            |
-   | Register(A)  |          |            |            |
-   |------------->|          |            |            |
-   | Register(B)  |          |            |            |
-   |------------->|          |            |            |
-   |              |          |            |            |
-   | Start()      |          |            |            |
-   |------------->|          |            |            |
-   |              | Resolve Dependencies   |            |
-   |              |--------------------->  |            |
-   |              |          |            |            |
-   |              | BindModule            |            |
-   |              |---------------------->|            |
-   |              | SetEventBus           |            |
-   |              |---------------------->|            |
-   |              | RegisterServices      |            |
-   |              |---------------------->|            |
-   |              | Start()               |            |
-   |              |---------------------->|            |
-   |              |          |            |            |
-   |              | BindModule                         |
-   |              |---------------------------------->|
-   |              | SetDependency(A)                  |
-   |              |---------------------------------->|
-   |              | Start()                           |
-   |              |---------------------------------->|
-   |              |          |            |            |
-   |              | Setup Subscriptions    |            |
-   |              |--------->|            |            |
-   |<-------------|          |            |            |
-   | Ready        |          |            |            |
-```
-
-### Request-Reply Call
-
-```
-  Module A      ServiceContainer     NATS        Module B
-     |                 |              |              |
-     | GetRequestReply |              |              |
-     | Service("svc")  |              |              |
-     |---------------->|              |              |
-     |<----------------|              |              |
-     | client          |              |              |
-     |                 |              |              |
-     | client.Call()   |              |              |
-     |---------------->| Request      |              |
-     |                 |------------->| Handler()    |
-     |                 |              |------------->|
-     |                 |              |<-------------|
-     |                 |<-------------| Response     |
-     |<----------------|              |              |
-     | response        |              |              |
-```
-
-### Graceful Shutdown
-
-```
-  Main        Framework     NATS       Module A     Module B
-   |              |          |            |            |
-   | Stop()       |          |            |            |
-   |------------->|          |            |            |
-   |              | Drain    |            |            |
-   |              | Subs     |            |            |
-   |              |--------->|            |            |
-   |              |<---------|            |            |
-   |              |          |            |            |
-   |              | Stop()   |            |            | (B first if B depends on A)
-   |              |---------------------------------->|
-   |              |<----------------------------------|
-   |              |          |            |            |
-   |              | Stop()                |            |
-   |              |---------------------->|            |
-   |              |<----------------------|            |
-   |              |          |            |            |
-   |              | Shutdown |            |            |
-   |              |--------->|            |            |
-   |<-------------|          |            |            |
-   | Done         |          |            |            |
-```
-
-## Related Documentation
-
-- [Foundation Specification](../spec/foundation.md) - Core principles and detailed specifications
-- [README](../../README.md) - Quick start and overview
-- [Examples](../../examples/) - Runnable example applications
-- [API Reference](https://pkg.go.dev/github.com/go-monolith/mono) - Go documentation
+- [Foundation Specification](../spec/foundation.md): rules, limits and decisions
+- [Hexagonal Architecture Guide](hexagonal-architecture.md): structuring a module
+- [Documentation site](https://gomono.dev): user guides
+- [Examples](../../examples/): runnable applications
+- [API reference](https://pkg.go.dev/github.com/go-monolith/mono)

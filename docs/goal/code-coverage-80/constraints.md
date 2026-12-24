@@ -6,9 +6,9 @@ These constraints define the hard boundaries for achieving the goal "Code Covera
 
 | Category | Allowed | Not Allowed |
 |----------|---------|-------------|
-| Language | Go 1.21+ | Any other language |
-| Testing | Go standard `testing` package, `testify` for assertions | External mocking frameworks (mockery, gomock) |
-| Libraries | Standard library only | Third-party test utilities |
+| Language | Go (version in `go.mod`) | Any other language |
+| Testing | Go standard `testing` package, the repo's own `monotest` | Assertion and mocking libraries (testify, mockery, gomock) |
+| Libraries | Standard library and the modules already in `go.mod` | Third-party test utilities |
 
 ## Git & Cadence
 
@@ -24,10 +24,12 @@ These constraints define the hard boundaries for achieving the goal "Code Covera
 
 ## Performance Targets
 
-| Metric | Target | Current |
-|--------|--------|---------|
-| Overall Code Coverage | ≥88% | 80-95% (estimated) |
-| Per-Package Minimum | ≥80% | Varies |
+| Metric | Target | Enforced |
+|--------|--------|----------|
+| Overall Code Coverage | ≥88% | ≥80%, by `make test-coverage-check` and in CI |
+| Per-Package Minimum | ≥80% | No; the same command prints each package |
+
+Current figure: [Codecov](https://codecov.io/gh/go-monolith/mono).
 
 ## "Don't Touch" Areas
 

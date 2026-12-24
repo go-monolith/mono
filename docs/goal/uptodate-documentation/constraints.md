@@ -6,9 +6,9 @@ These constraints define the hard boundaries for achieving the goal "Uptodate Do
 
 | Category | Allowed | Not Allowed |
 |----------|---------|-------------|
-| Language | Go (godocs), Markdown | Other languages |
-| Documentation | GitBook format, Markdown | External doc generators |
-| Tools | Standard Go tooling (go doc, godoc) | Third-party doc tools |
+| Language | Go (godocs), Markdown; the site's own code in `docs/official/` | Other languages |
+| Documentation | Astro Starlight (`docs/official/`), Markdown | Other doc generators |
+| Tools | Standard Go tooling (`go doc`), the npm scripts of `docs/official/` | Other doc tools |
 
 ## Git & Cadence
 
@@ -50,13 +50,13 @@ The following areas should NOT be modified during this documentation effort:
 
 ## Additional Constraints
 
-- GitBook documentation should follow GitBook's best practices as outlined in [document-with-gitbook-best-practices.md](/docs/analyst/document-with-gitbook-best-practices.md)
+- Pages in `docs/official/` must follow the rules in [its README](/docs/official/README.md#writing-pages)
 - Godoc comments must follow Go documentation conventions
 - All code examples in `./examples` must be runnable. 
 - All code examples in documentation must be verified for syntax & accuracy.
 - All code examples for Module implementation using this framework must follow "Hexagonal Architecture" principles as outlined in [hexagonal-architecture.md](/docs/architect/hexagonal-architecture.md)
 - Do not use "Service" in module names in examples or documentation. Use "Module" suffix instead (e.g., `OrderModule` not `OrderService`). This is to avoid confusion with inter-module communication service terminology or micro-services architecture.
-- All anchors/links in markdown documentation must be verified to ensure they point to the correct and existing sections/files.
+- All anchors/links in markdown documentation must point to existing sections/files. `make docs-build` checks those of `docs/official/`; check the others by hand.
 
 ---
 

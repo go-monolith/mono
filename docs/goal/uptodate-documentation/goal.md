@@ -10,7 +10,7 @@ All documentation accurately reflects the current state of the codebase, APIs, a
 
 - [ ] All documentation matches the current implementation with no outdated information
 - [ ] Every public API has comprehensive godoc comments explaining purpose, parameters, return values, and error conditions
-- [ ] Official framework docs in `docs/official/` (GitBook format) accurately describe current functionality
+- [ ] Official framework docs in `docs/official/` (Astro Starlight site) accurately describe current functionality
 - [ ] Examples in examples/ directory are accurate, working, and demonstrate current API usage
 
 ## Context
@@ -24,11 +24,11 @@ Accurate and up-to-date documentation is critical for this project because:
 
 ### In Scope
 
-- **Public API godocs** (highest priority): All exported types, functions, interfaces, and methods in `pkg/` must have complete godoc comments
-- **Official framework docs**: Documentation in `docs/official/` using GitBook format for end-user consumption
+- **Public API godocs** (highest priority): All exported types, functions, interfaces, and methods in the root package, `pkg/`, `monotest/`, `middleware/` and `plugin/` must have complete godoc comments
+- **Official framework docs**: Documentation in `docs/official/`, built with Astro Starlight, for end-user consumption
 - **README and guides**: Main README.md and any getting-started documentation
 - **Examples**: All examples in `examples/` directory must be accurate and runnable
-- **Foundation docs**: Core documentation in `docs/spec/` including `foundation.md`
+- **Foundation docs**: `docs/spec/foundation.md`, `docs/architect/`, `docs/analyst/` and the `*.spec.md` files next to the code
 
 ### Out of Scope
 
