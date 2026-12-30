@@ -1265,7 +1265,7 @@ Chooses, at runtime, which of the registered modules this process runs. The othe
 |----------|-------|
 | Type | `types.ModuleSelection` |
 | Default | all modules |
-| Constraints | `Only` or `Except`, not both; not with [`WithNATSDontListen`](#withnatsdontlisten), unless the server is part of a cluster |
+| Constraints | `Only` or `Except`, not both; not with [`WithNATSDontListen`](#withnatsdontlisten) |
 
 **Example:**
 ```go
@@ -1313,7 +1313,7 @@ mono.WithDeploymentFromEnv()
 
 - An unset or empty variable changes nothing. A list with separators only, such as `,`, is an error.
 - A selection in the environment replaces one that an earlier `WithModuleSelection` set. Between the two options, the later one wins.
-- With `MONO_NATS_URL` the options of the embedded server are ignored, so one `main.go` serves the main application and its workers. The other `MONO_NATS_*` variables are read only together with it.
+- With `MONO_NATS_URL` the options of the embedded server are ignored, so one `main.go` serves the main application and its workers. The other `MONO_NATS_*` variables without it are an error.
 
 #### WithSubscriptionStatsLogInterval
 

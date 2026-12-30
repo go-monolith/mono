@@ -1243,9 +1243,9 @@ func WithModuleSelection(sel types.ModuleSelection) MonoFrameworkOption {
 //	MONO_NATS_CREDS, MONO_NATS_USER, MONO_NATS_PASSWORD, MONO_NATS_CA,
 //	MONO_NATS_CERT, MONO_NATS_KEY   credentials and TLS files for it
 //
-// The credentials and TLS files are read only together with MONO_NATS_URL. An
-// unset or empty variable changes nothing, so with none of them set the
-// application runs every module, as without this option.
+// Credentials or TLS files without MONO_NATS_URL are an error. An unset or empty
+// variable changes nothing, so with none of them set the application runs every
+// module, as without this option.
 func WithDeploymentFromEnv() MonoFrameworkOption {
 	return func(cfg *types.MonoFrameworkConfig) error {
 		only, err := envList("MONO_MODULES")
@@ -1266,6 +1266,15 @@ func WithDeploymentFromEnv() MonoFrameworkOption {
 			}
 		}
 		if len(urls) == 0 {
+			// The URL was forgotten: the process would embed a server of its
+			// own, which nothing else connects to, and look healthy.
+			for _, name := range []string{
+				"MONO_NATS_CREDS", "MONO_NATS_USER", "MONO_NATS_PASSWORD", "MONO_NATS_CA", "MONO_NATS_CERT", "MONO_NATS_KEY",
+			} {
+				if os.Getenv(name) != "" {
+					return errors.WrapInvalidConfiguration(0, name, "<redacted>", "it needs MONO_NATS_URL, which is not set")
+				}
+			}
 			return nil
 		}
 		ext := types.ExternalNATSConfig{

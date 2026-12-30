@@ -74,7 +74,7 @@ A NATS server that other machines can reach must be protected. See [Protect the 
 
 - Set `MONO_MODULES` or `MONO_MODULES_EXCEPT`, not both.
 - Names are the modules' `Name()`. A name that is not registered fails the start, so a typing error never leaves a module running nowhere unnoticed.
-- `MONO_NATS_URL` makes the process a client, as [`WithNATSExternalServer`](../api/framework.md#withnatsexternalserver) does. The options of the embedded server, such as `WithNATSPort`, `WithNATSClustering` and `WithJetStreamStorageDir`, are then ignored, so `main.go` needs no `if`. The credentials and TLS variables are read only together with it.
+- `MONO_NATS_URL` makes the process a client, as [`WithNATSExternalServer`](../api/framework.md#withnatsexternalserver) does. The options of the embedded server, such as `WithNATSPort`, `WithNATSClustering` and `WithJetStreamStorageDir`, are then ignored, so `main.go` needs no `if`. The credentials and TLS variables without it are an error.
 - The settings are read once, when the application is created. A running process does not change its selection; start it again with other values.
 
 To set the selection in code instead, use [`WithModuleSelection`](../api/framework.md#withmoduleselection).
@@ -202,7 +202,7 @@ spec:
         target: { type: Utilization, averageUtilization: 70 }
 ```
 
-A new worker shares the work as soon as it has started, and a worker that is scaled down finishes its handlers during `Stop`.
+A new worker shares the work as soon as it has started, and a worker that is scaled down finishes its handlers during `Stop`. Stream messages it had fetched but not started are delivered again to another worker after `AckWait` (30 seconds by default), so a few messages can be late by that time.
 
 ### Roll out a split
 
@@ -219,6 +219,7 @@ Always use a selection, and do not leave modules out by registering them in some
 ## Limits
 
 - **Nothing checks that every module runs somewhere.** Each process knows only its own selection. Keep the two lists the same, and watch for `no responders` errors.
+- **A worker without `MONO_NATS_URL` looks healthy but gets no work.** It starts an embedded NATS server of its own. The start log shows which server it uses.
 - **A middleware module that changes stream settings** during registration sees only the active modules' registrations. If a stream is shared by modules of different groups, set its settings in the modules instead.
 - **`Health` covers this process only.** Check every deployment.
 

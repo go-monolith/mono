@@ -51,7 +51,7 @@ func NewMonoApplication(opts ...MonoFrameworkOption) (MonoApplication, error) {
 	if cfg.DeploymentNATS != nil {
 		cfg.NATSOptions = clientOnlyOptions(cfg.NATSOptions, cfg.DeploymentNATS)
 	}
-	if cfg.ModuleSelection.Enabled() && cfg.NATSOptions.DontListen && cfg.NATSOptions.ClusterName == "" {
+	if cfg.ModuleSelection.Enabled() && cfg.NATSOptions.DontListen {
 		return nil, errors.WrapInvalidConfiguration(0, "WithModuleSelection", cfg.ModuleSelection,
 			"the modules left out can't be reached: the embedded NATS server does not listen (WithNATSDontListen)")
 	}
