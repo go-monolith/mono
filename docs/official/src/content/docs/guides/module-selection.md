@@ -150,6 +150,7 @@ Think of the cluster as a committee that keeps an archive. The main applications
 - **Start waits for the routes too.** Until a server is connected to all others, a request can get lost. This takes about a third of a second, and a few seconds while a server named in the routes is down.
 - **Every server connects to every other one.** The number of connections grows with the square of the number of servers: in a test, 3 main applications with 16 stateless workers held 684 connections, and with 16 clients 28. We suggest clients above about 20 workers. This is a judgment from these counts, not a measured limit.
 - **The first start on an empty cluster is slow.** When a cluster of three starts for the first time and several processes create the same streams at once, most of them can wait 15 to 30 seconds for an answer that NATS never sends, and then go on. Main applications and client workers are affected too, also without a selection. Allow for it in startup probes. Later starts take about a third of a second.
+- **A worker that loses its network still gets work for about a minute.** NATS notices a silent connection only after some unanswered pings. Until then it gives a cut-off worker its share of the calls, which time out, and of the plain events, which are lost. Stream messages are kept and delivered again. In a test with three workers a third of the calls failed for 60 seconds. With `cluster { ping_interval: "5s" }` on every server, in the file of [`WithNATSConfigFile`](../api/framework.md#withnatsconfigfile), it was 15 seconds. With client workers it was about 35 seconds.
 - **The cluster port must be open between all servers**, workers included, since NATS passes a message on over one route only. Pods that come and go need no configuration: the servers tell each other about new ones.
 - **A stateless worker is a full peer.** It needs the credentials of [`WithNATSClusterAuth`](clustering.md#route-authentication) and the certificate of [`WithNATSClusterTLS`](clustering.md#route-tls). Give them only to machines you trust like the main applications.
 
@@ -297,7 +298,11 @@ A module must be active somewhere at every moment, or its requests fail with no 
 
 1. **Split:** start the workers first, while the main application still runs every module. Both handle the work together. Then set `MONO_MODULES_EXCEPT` on the main application.
 2. **Undo it:** remove `MONO_MODULES_EXCEPT` first, then remove the workers.
-3. **New release:** update both deployments to the same image. The rules for a [rolling update](../extra/kubernetes-deployment.md#rolling-update-recommended) apply: while two versions run, each must understand the other's messages.
+3. **New release:** update both deployments to the same image. The rules for a [rolling update](../extra/kubernetes-deployment.md#rolling-update-recommended) apply: while two versions run, each must understand the other's messages. Update the workers first when the release adds an event or a stream consumer service that they handle. The process that runs a consumer adds its subject to the stream, so until a new worker has started, publishing it from an updated main application fails with `no response from stream`.
+
+:::note
+**A process of the old version that starts during the release**, such as a worker the autoscaler adds, writes the shared streams without the new subjects. Publishing to them fails until the next process of the new version starts, a main application included. If the old process was the last one to start, restart one process of the new version. A changed stream setting, such as `MaxMsgs`, comes back only when a process that runs a consumer of the stream starts.
+:::
 
 ## Streams Shared by Several Modules
 
@@ -307,7 +312,7 @@ Always use a selection, and do not leave modules out by registering them in some
 
 - **Nothing checks that every module runs somewhere.** Each process knows only its own selection. Keep the two lists the same, and watch for `no responders` errors.
 - **A worker with neither NATS setting starts and looks healthy.** It either runs alone and gets no work, or joins the cluster as a voting member. The warning in its start log says which.
-- **Tested on one machine.** Scaling, crashes, cold starts and [the rollout](#roll-out-a-split) were tested with processes and containers on one machine, with embedded and external NATS servers and the `kv-jetstream` plugin. Separate machines, the manifests above, and the `fs-jetstream` plugin on a stateless worker were not.
+- **Tested on one machine.** Scaling, crashes, cold starts and [the rollout](#roll-out-a-split) were tested with processes and containers on one machine, with embedded and external NATS servers, network failures between them, and two versions at once. Separate machines and the manifests above were not.
 - **A middleware module that changes stream settings** during registration sees only the active modules' registrations. If a stream is shared by modules of different groups, set its settings in the modules instead.
 - **`Health` covers this process only.** Check every deployment.
 

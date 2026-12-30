@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -396,6 +397,82 @@ func TestIntegration_ModuleSelection_SharedStream(t *testing.T) {
 	}
 	if got := idleReports.own.Load() + idleBilling.own.Load(); got != 0 {
 		t.Errorf("idle modules handled %d events", got)
+	}
+}
+
+// TestIntegration_ModuleSelection_LateProcessOfAnEarlierVersion: the second
+// version adds an event to a stream that only workers consume. A worker of the
+// first version that starts late writes the stream without it. The next main
+// application of the second version adds it again, although the consumers are
+// idle there; it does not before a worker of its version has run.
+func TestIntegration_ModuleSelection_LateProcessOfAnEarlierVersion(t *testing.T) {
+	port := freePort(t)
+	external := mono.WithNATSExternalServer(types.ExternalNATSConfig{URLs: []string{fmt.Sprintf("nats://127.0.0.1:%d", port)}})
+	workers := []string{"billing", "reports"}
+	start := func(version int, worker bool, opts ...mono.MonoFrameworkOption) (mono.MonoApplication, *selectionConsumer, *selectionConsumer) {
+		t.Helper()
+		billing := newSelectionConsumer("billing", selectionOrderPlaced, 1000)
+		reports := newSelectionConsumer("reports", selectionItemReturned, 1000)
+		orders := newSelectionModule("orders")
+		orders.emits = []types.BaseEventDefinition{selectionOrderPlaced.ToBase()}
+		modules := []mono.Module{orders, billing}
+		sel := types.ModuleSelection{Except: workers[:version]}
+		if worker {
+			sel = types.ModuleSelection{Only: workers[:version]}
+		}
+		if version == 2 {
+			orders.emits = append(orders.emits, selectionItemReturned.ToBase())
+			modules = append(modules, reports)
+		}
+		app, err := mono.NewMonoApplication(append(opts, mono.WithModuleSelection(sel), mono.WithCustomLogger(&noOpsLogger{}))...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range modules {
+			if err := app.Register(m); err != nil {
+				t.Fatal(err)
+			}
+		}
+		startWorkerPoolApp(t, app)
+		return app, billing, reports
+	}
+	core, _, _ := start(1, false, mono.WithNATSPort(port), mono.WithJetStreamStorageDir(t.TempDir()))
+	js, err := core.EventBus("orders").EventStream()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantAdded := func(when string, want bool) {
+		t.Helper()
+		stream, err := js.Stream(t.Context(), "SELECTION_SHARED")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if subjects := stream.CachedInfo().Config.Subjects; slices.Contains(subjects, selectionItemReturned.Subject) != want {
+			t.Fatalf("%s: subjects = %v, want the added one: %v", when, subjects, want)
+		}
+	}
+	_, oldBilling, _ := start(1, true, external)
+	start(2, false, external)
+	wantAdded("main application upgraded before the workers", false)
+	_, billing, reports := start(2, true, external)
+	wantAdded("worker of the second version", true)
+	_, lateBilling, _ := start(1, true, external)
+	wantAdded("late worker of the first version", false)
+	main, _, _ := start(2, false, external)
+	wantAdded("next main application of the second version", true)
+
+	const n = 20
+	bus := main.EventBus("orders")
+	for i := range n {
+		if err := errors.Join(selectionOrderPlaced.Publish(bus, selectionEvent{ID: i}, nil), selectionItemReturned.Publish(bus, selectionEvent{ID: i}, nil)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitFor(t, 20*time.Second, func() bool {
+		return oldBilling.own.Load()+billing.own.Load()+lateBilling.own.Load() == n && reports.own.Load() == n
+	})
+	if got := oldBilling.foreign.Load() + billing.foreign.Load() + lateBilling.foreign.Load() + reports.foreign.Load(); got != 0 {
+		t.Errorf("%d events reached the consumer of another event", got)
 	}
 }
 

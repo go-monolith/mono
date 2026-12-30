@@ -1748,6 +1748,10 @@ func (lm *lifecycleManager) setupNATSSubscriptions(ctx context.Context) error {
 		}
 	}
 
+	// Best-effort: give streams that only idle modules consume the subjects back
+	// that a process of an earlier version removed.
+	lm.restoreIdleStreams(ctx, streamServices, streamEvents)
+
 	// Best-effort: report streams and durable consumers the framework created
 	// for a registration that this application no longer has.
 	lm.ReportLeftovers(ctx)

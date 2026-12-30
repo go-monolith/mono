@@ -2,6 +2,7 @@ package lifecycle
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"runtime/debug"
 	"slices"
@@ -9,6 +10,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/go-monolith/mono/internal/eventbus"
 	monoerrors "github.com/go-monolith/mono/pkg/errors"
 	"github.com/go-monolith/mono/pkg/types"
 )
@@ -277,4 +281,142 @@ func (lm *lifecycleManager) sharedStreamConfig(own types.StreamConfig) types.Str
 		return own
 	}
 	return planned.Registrations[len(planned.Registrations)-1].Stream
+}
+
+const (
+	// idleStreamTimeout bounds restoreIdleStreams: a start does not depend on
+	// it.
+	idleStreamTimeout = 15 * time.Second
+
+	// idleStreamAttempt bounds one attempt on one stream. It is short, since a
+	// request sent while the routes of a restarted server come up can get lost.
+	idleStreamAttempt = 2 * time.Second
+)
+
+// StreamSubjectSetter is the part of JetStream that changes the subjects of an
+// existing stream and nothing else.
+type StreamSubjectSetter interface {
+	SetStreamSubjects(ctx context.Context, stream string, subjects []string) error
+}
+
+var _ StreamSubjectSetter = (*eventbus.NatsJetStream)(nil)
+
+// idleStreams returns the names of the streams that this process does not
+// write, because every registration on them belongs to an idle module.
+func (lm *lifecycleManager) idleStreams(services []*types.ServiceEntry, events []types.EventStreamConsumerEntry) []string {
+	if !lm.selection.Enabled() {
+		return nil
+	}
+	idle := make(map[string]bool)
+	add := func(stream string, isIdle bool) {
+		before, seen := idle[stream]
+		idle[stream] = isIdle && (before || !seen)
+	}
+	for _, e := range services {
+		if e.Type == types.ServiceTypeStreamConsumer && e.StreamConsumerConfig != nil {
+			add(e.StreamConsumerConfig.Stream.Name, lm.isIdle(e.ModuleName))
+		}
+	}
+	for _, e := range events {
+		add(e.Config.Stream.Name, e.Module != nil && lm.isIdle(e.Module.Name()))
+	}
+	var names []string
+	for name, isIdle := range idle {
+		if isIdle {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+// restoreIdleStreams gives the streams that only idle modules consume the
+// subjects back that they lack.
+//
+// While two versions of the application run, a process of the earlier one that
+// starts late writes such a stream without the subjects the later one added.
+// The processes that run the consumers have started by then and do not write it
+// again, so without this step the publishers of the new subjects would fail
+// until one of them restarts.
+//
+// Only the subjects are changed, and only once every consumer of the plan
+// exists with its filter: on a stream without them the new messages would reach
+// a consumer of the earlier version, or none. A stream that does not exist is
+// left to the process that runs its consumers. Failures are warned about, not
+// returned.
+func (lm *lifecycleManager) restoreIdleStreams(ctx context.Context, services []*types.ServiceEntry, events []types.EventStreamConsumerEntry) {
+	names := lm.idleStreams(services, events)
+	if len(names) == 0 {
+		return
+	}
+	es, err := lm.eventBus.EventStream()
+	if err != nil {
+		return // without JetStream there is no stream to restore
+	}
+	ctx, cancel := context.WithTimeout(ctx, idleStreamTimeout)
+	defer cancel()
+	for _, name := range names {
+		if err := lm.retryJetStream(ctx, "check stream "+name+" of idle modules", func(ctx context.Context) error {
+			ctx, cancel := context.WithTimeout(ctx, idleStreamAttempt)
+			defer cancel()
+			return lm.restoreStreamSubjects(ctx, es, name)
+		}); err != nil {
+			lm.logger.Warn("Cannot check that a stream of idle modules stores all their subjects", "stream", name, "error", err)
+		}
+	}
+}
+
+// restoreStreamSubjects is restoreIdleStreams for one stream.
+func (lm *lifecycleManager) restoreStreamSubjects(ctx context.Context, es types.EventStream, name string) error {
+	setter, ok := es.(StreamSubjectSetter)
+	planned := lm.streamPlan.Stream(name)
+	if !ok || planned == nil {
+		return nil
+	}
+	stream, err := es.Stream(ctx, name)
+	if errors.Is(err, jetstream.ErrStreamNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("failed to look up stream %s: %w", name, err)
+	}
+	if stream == nil || stream.CachedInfo() == nil {
+		return nil
+	}
+	existing := stream.CachedInfo().Config.Subjects
+	var missing []string
+	for _, subject := range planned.Subjects {
+		if !slices.ContainsFunc(existing, func(s string) bool { return SubjectCovers(s, subject) }) {
+			missing = append(missing, subject)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	for _, reg := range planned.Registrations {
+		consumer, err := stream.Consumer(ctx, reg.Consumer)
+		if err != nil && !errors.Is(err, jetstream.ErrConsumerNotFound) {
+			return fmt.Errorf("failed to look up consumer %s on stream %s: %w", reg.Consumer, name, err)
+		}
+		if err != nil || !hasFilters(consumer, lm.streamPlan.EffectiveFilters(reg)) {
+			lm.logger.Warn("A stream does not store all subjects of this version yet: publishing to them fails until a process of this version that runs the consumers has started",
+				"stream", name, "missing_subjects", missing, "waiting_for", reg.Owner)
+			return nil
+		}
+	}
+	if err := setter.SetStreamSubjects(ctx, name, MinimiseSubjects(append(slices.Clone(existing), missing...))); err != nil {
+		return err
+	}
+	lm.logger.Warn("Restored subjects of a stream that a process of another version had removed", "stream", name, "subjects", missing)
+	return nil
+}
+
+// hasFilters reports whether consumer has the filters want. Without want any
+// consumer does: its stream is not shared, so every message is its own.
+func hasFilters(consumer jetstream.Consumer, want []string) bool {
+	if len(want) == 0 {
+		return true
+	}
+	info := consumer.CachedInfo()
+	return info != nil && slices.Equal(sortedSubjects(consumerFilters(info.Config)), sortedSubjects(want))
 }
