@@ -6,7 +6,7 @@ This document records the framework's rules, limits and the reasons behind decis
 
 The Monolith-Framework is a Go framework for modular monolith applications built around an embedded NATS.io server:
 
-- Modular design within a single deployable unit
+- Modular design within a single deployable unit: one binary, run whole or, with a module selection, in several processes
 - Embedded NATS server with JetStream persistence and clustering, or a client connection to an external NATS
 - Event-driven inter-module communication (publish/subscribe)
 - Service containers for dependency injection between modules
@@ -16,7 +16,7 @@ The Monolith-Framework is a Go framework for modular monolith applications built
 
 These are non-negotiable principles that guide all decisions. Treat this as a constitution for this project:
 
-- **Modular Monolith Architecture**: The framework must support modular design within a monolith deployment model, avoiding microservices complexity while maintaining clear module boundaries. Modules should be independently developable and testable while running in a single process.
+- **Modular Monolith Architecture**: The framework must support modular design within a monolith deployment model, avoiding microservices complexity while maintaining clear module boundaries. Modules should be independently developable and testable. By default they all run in a single process; a module selection may spread the modules of the same binary over several processes, without a change to the modules.
 
 - **Developer Experience First**: The framework must prioritize ease of use, clear APIs, and comprehensive documentation. Developers should quickly understand concepts and build applications without fighting the framework.
 
@@ -111,8 +111,22 @@ Modules implement any combination of:
 Services are therefore not reachable from a module's `Start`: subscriptions exist only after every module started.
 
 - **Dependency order** is topological and deterministic: ties follow registration order. Cycles and missing dependencies are rejected.
+- **With a module selection**, 4.1 to 4.7 run for every module first, then the channel service rule is checked, then the active modules are started (see "Module Selection").
 - **No framework lock is held** while module or middleware code runs, so that code may query the framework.
 - **Middleware hooks**: `module.stopping` is sent before a module's `Stop` (also in a rollback), so middleware can stop work that uses the module's resources; `module.stopped` after it.
+
+### Module Selection
+
+`WithModuleSelection`, or `MONO_MODULES` and `MONO_MODULES_EXCEPT` read by `WithDeploymentFromEnv`, choose at runtime which registered modules a process runs (`internal/lifecycle/selection.go`). The same binary then runs as a main application and as separately scaled groups of modules on one NATS.
+
+- **Every process registers every module.** The ones not selected are idle: prepared like the others, but never started, stopped or subscribed. Decided against registering only the selected ones: dependencies and event definitions would be missing, and each process would write shared streams without the other registrations.
+- **Always active**: middleware modules and plugins.
+- **Channel service rule**: modules connected by a channel service are all active or all idle, or `Start` fails with `ErrChannelServiceSplit` before any module's `Start`. Two are connected when one declares the other in `Dependencies()` and the other registers a channel service. This is strict, since a module may look the service up only in its `Start`, which never runs for an idle one.
+- **Stream plan**: made from all registrations. Of the settings that are not merged, those of the last registration in the plan are written, so that every process writes the same.
+- **Middleware registration hooks** do not see the registrations of idle modules.
+- **NATS**: `MONO_NATS_URL` makes the process a client, usually of the main application's embedded servers, and drops the options of the embedded server. A process that scales should not embed a clustered server, since each change would alter the JetStream quorum.
+- **Health**: idle modules are reported with `Idle` and not counted.
+- **Limits**: no process checks that a module runs anywhere else. Stream settings that a middleware changes at registration are not applied to idle modules' registrations.
 
 ### Subject Naming Conventions
 
