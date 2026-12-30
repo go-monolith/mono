@@ -768,7 +768,7 @@ func TestWarnSelectionOnOwnServer(t *testing.T) {
 		{"modules left out", types.ModuleSelection{Except: []string{"image"}}, types.NATSOptions{}, nil},
 		{"stateless", only, types.NATSOptions{ClusterName: "c", Stateless: true}, nil},
 		{"client", only, types.NATSOptions{External: &types.ExternalNATSConfig{}}, nil},
-		{"cluster without storage", only, types.NATSOptions{ClusterName: "c"}, nil},
+		{"cluster without storage", only, types.NATSOptions{ClusterName: "c"}, []string{"without storage", "MONO_NATS_STATELESS=true"}},
 		{"on its own", only, types.NATSOptions{}, []string{"image", "on its own", "MONO_NATS_URL"}},
 		{"full member", only, types.NATSOptions{ClusterName: "c", JetStreamEnabled: true}, []string{"with a vote", "MONO_NATS_STATELESS=true"}},
 		{"config file", only, types.NATSOptions{ConfigFile: "nats.conf"}, []string{"config file", "MONO_NATS_STATELESS=true"}},

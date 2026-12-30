@@ -53,6 +53,11 @@ type NATSManager interface {
 	// lifecycle protects and converts the consumers itself. Safe to call more
 	// than once.
 	StopConsumerProtection()
+
+	// SettleRoutes waits until the embedded server has a route to every
+	// configured server and no more routes are being set up, for at most a few
+	// seconds, and reports whether that happened. See routes.go.
+	SettleRoutes(ctx context.Context) bool
 }
 
 // ServerInfo contains information about the running NATS server.
@@ -81,6 +86,9 @@ type natsManager struct {
 	// and protectDone is closed when it has ended; nil without JetStream.
 	protectStop chan struct{}
 	protectDone chan struct{}
+
+	// routeCount is the number of different servers in the configured routes.
+	routeCount int
 
 	// external is true while the manager is connected to an external
 	// server (client-only mode); server is nil then.
@@ -415,6 +423,7 @@ func (m *natsManager) Start(ctx context.Context) error {
 	ns.SetLoggerV2(fatal, m.config.LogDebug, m.config.LogTrace, m.config.LogSysTrace)
 
 	m.server = ns
+	m.routeCount = distinctHosts(opts.Routes)
 
 	// Start the server in a goroutine
 	started := make(chan struct{})

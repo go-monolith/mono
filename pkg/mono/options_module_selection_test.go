@@ -181,6 +181,10 @@ func TestNewMonoApplication_StatelessNeedsCluster(t *testing.T) {
 	}{
 		{"no cluster", []mono.MonoFrameworkOption{mono.WithJetStreamStorageDir(t.TempDir())}, "WithNATSClustering"},
 		{"no routes", []mono.MonoFrameworkOption{mono.WithNATSClustering("c", "127.0.0.1", 16222, nil)}, "routes"},
+		{"no listener", []mono.MonoFrameworkOption{
+			mono.WithNATSClustering("c", "127.0.0.1", 16222, []string{"nats://127.0.0.1:1"}),
+			mono.WithNATSDontListen(), mono.WithNATSInProcessConn(),
+		}, "WithNATSDontListen"},
 		{"external server", []mono.MonoFrameworkOption{mono.WithNATSExternalServer(types.ExternalNATSConfig{URLs: []string{"nats://127.0.0.1:1"}})}, "WithNATSStateless"},
 	}
 	for _, tt := range tests {

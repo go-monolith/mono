@@ -1243,7 +1243,8 @@ func WithModuleSelection(sel types.ModuleSelection) MonoFrameworkOption {
 // The other options may stay those of the storing applications.
 // WithJetStreamStorageDir and the JetStream sync options are ignored, and
 // nothing is written to disk. Start waits up to WithJetStreamReadyTimeout until
-// the cluster answers, and fails when no server of it stores data.
+// the cluster answers, and fails when no server of it stores data. It cannot be
+// combined with WithNATSDontListen.
 //
 // Every server of a cluster connects to every other one, so the number of
 // connections grows with the square of the number of servers, and a stateless

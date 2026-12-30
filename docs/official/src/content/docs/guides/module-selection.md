@@ -147,6 +147,7 @@ Think of the cluster as a committee that keeps an archive. The main applications
 
 - **Scaling is safe.** JetStream needs a majority of its voting servers, and stateless ones do not count.
 - **Start waits for the cluster**, at most [`WithJetStreamReadyTimeout`](../api/framework.md#withjetstreamreadytimeout). If no server of the cluster stores data, for example because every process is stateless, `Start` fails and says so.
+- **Start waits for the routes too.** Until a server is connected to all others, a request can get lost. This takes about a third of a second, and a few seconds while a server named in the routes is down.
 - **Every server connects to every other one.** The number of connections grows with the square of the number of servers: in a test, 3 main applications with 16 stateless workers held 684 connections, and with 16 clients 28. We suggest clients above about 20 workers. This is a judgment from these counts, not a measured limit.
 - **The cluster port must be open between all servers**, workers included, since NATS passes a message on over one route only. Pods that come and go need no configuration: the servers tell each other about new ones.
 - **A stateless worker is a full peer.** It needs the credentials of [`WithNATSClusterAuth`](clustering.md#route-authentication) and the certificate of [`WithNATSClusterTLS`](clustering.md#route-tls). Give them only to machines you trust like the main applications.

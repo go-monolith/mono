@@ -62,7 +62,8 @@ func warnSelectionOnOwnServer(logger types.Logger, o types.NATSOptions, sel type
 	var effect, hint string
 	switch {
 	case o.ClusterName != "" && !o.JetStreamEnabled && o.ConfigFile == "":
-		return // joins without storage and without a vote already
+		effect = "it joins the cluster without storage, and takes JetStream for disabled when it starts before it has reached the cluster"
+		hint = "for a worker set MONO_NATS_STATELESS=true, which waits for the cluster"
 	case o.ClusterName != "":
 		effect = "it joins the cluster as a full member with a vote, and still counts for the majority after it has stopped"
 		hint = "fine for a fixed main application; for a worker that is scaled or replaced set MONO_NATS_STATELESS=true"

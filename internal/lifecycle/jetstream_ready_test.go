@@ -234,19 +234,40 @@ func TestWaitForJetStream(t *testing.T) {
 	t.Run("stateless waits for its first route", func(t *testing.T) {
 		es := &readyEventStream{mockEventStream: &mockEventStream{}, errs: []error{jetstream.ErrJetStreamNotEnabled, jetstream.ErrJetStreamNotEnabled}}
 		lm, _ := newReadyTestManager(es)
-		lm.SetStateless(true)
-		if enabled, err := lm.waitForJetStream(context.Background()); !enabled || err != nil || es.calls != 3 {
-			t.Fatalf("enabled=%v err=%v calls=%d", enabled, err, es.calls)
+		settled := 0 // not before the cluster is there, so once more after it
+		lm.SetStateless(func(context.Context) bool { settled++; return settled > 1 })
+		if enabled, err := lm.waitForJetStream(context.Background()); !enabled || err != nil || es.calls != 3 || settled != 2 {
+			t.Fatalf("enabled=%v err=%v calls=%d settled=%d", enabled, err, es.calls, settled)
 		}
 	})
 	t.Run("stateless without a server that stores data", func(t *testing.T) {
 		es := &readyEventStream{mockEventStream: &mockEventStream{}, errs: slices.Repeat([]error{jetstream.ErrJetStreamNotEnabled}, 1000)}
 		lm, _ := newReadyTestManager(es)
-		lm.SetStateless(true)
+		lm.SetStateless(func(context.Context) bool { return false })
 		lm.SetJetStreamReadyTimeout(300 * time.Millisecond)
 		_, err := lm.waitForJetStream(context.Background())
 		if err == nil || !strings.Contains(err.Error(), "not every application is stateless") {
 			t.Fatalf("err = %v, want one that explains the missing storage", err)
+		}
+	})
+	t.Run("stateless with settled routes waits once", func(t *testing.T) {
+		es := &readyEventStream{mockEventStream: &mockEventStream{}}
+		lm, _ := newReadyTestManager(es)
+		settled := 0
+		lm.SetStateless(func(context.Context) bool { settled++; return true })
+		if enabled, err := lm.waitForJetStream(context.Background()); !enabled || err != nil || settled != 1 {
+			t.Fatalf("enabled=%v err=%v settled=%d", enabled, err, settled)
+		}
+	})
+	t.Run("the caller gives up", func(t *testing.T) {
+		es := &readyEventStream{mockEventStream: &mockEventStream{}, errs: slices.Repeat([]error{jetstream.ErrJetStreamNotEnabled}, 1000)}
+		lm, _ := newReadyTestManager(es)
+		lm.SetStateless(func(context.Context) bool { return false })
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		defer cancel()
+		_, err := lm.waitForJetStream(ctx)
+		if !errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "check the routes") {
+			t.Fatalf("err = %v, want the caller's deadline and no advice on routes", err)
 		}
 	})
 	t.Run("other error fails", func(t *testing.T) {

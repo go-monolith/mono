@@ -128,6 +128,10 @@ func applyStateless(o *types.NATSOptions) error {
 			"a stateless server (MONO_NATS_STATELESS) keeps its data on the other servers of a cluster: it needs WithNATSClustering with their routes. "+
 				"To use the NATS server of a single application, set MONO_NATS_URL instead")
 	}
+	if o.DontListen {
+		return errors.WrapInvalidConfiguration(0, "WithNATSStateless", true,
+			"it cannot be combined with WithNATSDontListen: the server joins a cluster, so it has to listen")
+	}
 	o.JetStreamEnabled, o.JetStreamDir = false, ""
 	o.JetStreamSyncInterval, o.JetStreamSyncAlways = 0, false
 	return nil

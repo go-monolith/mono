@@ -1012,6 +1012,8 @@ func (m *mockNATSManager) JetStreamHealth(context.Context) *types.JetStreamHealt
 
 func (m *mockNATSManager) StopConsumerProtection() {}
 
+func (m *mockNATSManager) SettleRoutes(context.Context) bool { return true }
+
 // mockLifecycleManager implements lifecycle.LifecycleManager for testing
 type mockLifecycleManager struct {
 	startErr        error
@@ -1081,7 +1083,7 @@ func (m *mockLifecycleManager) SetJetStreamDefaultReplicas(_ int)        {}
 func (m *mockLifecycleManager) SetStatsLogInterval(_ time.Duration)      {}
 
 func (m *mockLifecycleManager) SetServiceDiscovery(_ *types.ServiceDiscoveryConfig) {}
-func (m *mockLifecycleManager) SetStateless(bool)                                   {}
+func (m *mockLifecycleManager) SetStateless(func(context.Context) bool)             {}
 func (m *mockLifecycleManager) SetStrictModuleBoundaries(_ bool)                    {}
 func (m *mockLifecycleManager) ModuleBoundaries() []types.ModuleBoundaryReport      { return nil }
 func (m *mockLifecycleManager) ModuleEventBus(_ string) types.EventBus              { return nil }

@@ -540,7 +540,7 @@ Makes the embedded server join the cluster of [`WithNATSClustering`](#withnatscl
 |----------|-------|
 | Type | none (flag) |
 | Default | off |
-| Constraints | Needs `WithNATSClustering` with routes, or a `cluster{}` block in a NATS config file; not combined with [`WithNATSExternalServer`](#withnatsexternalserver) |
+| Constraints | Needs `WithNATSClustering` with routes, or a `cluster{}` block in a NATS config file; not combined with [`WithNATSExternalServer`](#withnatsexternalserver) or [`WithNATSDontListen`](#withnatsdontlisten) |
 
 **Example:**
 ```go
@@ -552,7 +552,7 @@ mono.NewMonoApplication(
 ```
 
 - **Storage options are ignored:** `WithJetStreamStorageDir`, `WithJetStreamSyncInterval`, `WithJetStreamSyncAlways` and a `jetstream{}` block of the config file. The options can stay those of the storing applications.
-- **`Start` waits** until a server of the cluster answers for JetStream, at most [`WithJetStreamReadyTimeout`](#withjetstreamreadytimeout), and fails when none stores data. Do not use it in a cluster without JetStream.
+- **`Start` waits** until a server of the cluster answers for JetStream, at most [`WithJetStreamReadyTimeout`](#withjetstreamreadytimeout), and fails when none stores data. It first gives the routes up to two seconds to come up, because a request sent before that can get lost. Do not use it in a cluster without JetStream.
 - **`Health().JetStream`** asks the cluster, with a request bounded by the context of `Health`. It leaves `MetaLeader` and `ClusterSize` empty.
 - **From the environment:** `MONO_NATS_STATELESS=true` with [`WithDeploymentFromEnv`](#withdeploymentfromenv).
 

@@ -59,7 +59,7 @@ type lifecycleManager struct {
 	consumerRecords            []*ConsumerRecord             // every pull consumer with its counters
 	statsLogInterval           time.Duration                 // period of the Debug stats log (0 = off)
 	serviceDiscovery           *types.ServiceDiscoveryConfig // NATS services protocol responders (nil = off)
-	stateless                  bool                          // JetStream is on other servers of the cluster
+	settleRoutes               func(context.Context) bool    // set when JetStream is on other servers of the cluster (stateless)
 	selection                  types.ModuleSelection         // the modules this process runs (zero: all)
 	strictBoundaries           bool                          // reject boundary violations instead of recording them
 	boundaries                 map[string]*boundary.Recorder // boundary observations by module, for ModuleBoundaries
@@ -433,12 +433,12 @@ func (lm *lifecycleManager) resetSubscriptionState() {
 	}
 }
 
-// SetStateless says that the other servers of the cluster provide JetStream.
-// Must be called before Start.
-func (lm *lifecycleManager) SetStateless(stateless bool) {
+// SetStateless says that the other servers of the cluster provide JetStream,
+// and that settle waits for the routes to them. Must be called before Start.
+func (lm *lifecycleManager) SetStateless(settle func(context.Context) bool) {
 	lm.mu.Lock()
 	defer lm.mu.Unlock()
-	lm.stateless = stateless
+	lm.settleRoutes = settle
 }
 
 // SetServiceDiscovery enables the NATS services protocol responders for the

@@ -164,7 +164,9 @@ func NewFrameworkAppInstance(logger types.Logger, settings Settings, natsOptions
 	fwApp.lifecycleManager.SetStatsLogInterval(fwApp.settings.StatsLogInterval)
 	fwApp.lifecycleManager.SetServiceDiscovery(fwApp.settings.ServiceDiscovery)
 	fwApp.lifecycleManager.SetStrictModuleBoundaries(fwApp.settings.StrictModuleBoundaries)
-	fwApp.lifecycleManager.SetStateless(fwApp.settings.Stateless)
+	if fwApp.settings.Stateless {
+		fwApp.lifecycleManager.SetStateless(fwApp.natsManager.SettleRoutes)
+	}
 
 	if selector, ok := fwApp.lifecycleManager.(lifecycle.ModuleSelector); ok {
 		selector.SetModuleSelection(fwApp.settings.ModuleSelection)
