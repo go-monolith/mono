@@ -607,3 +607,30 @@ func TestIntegration_ModuleSelection_EveryServerStateless(t *testing.T) {
 		}
 	}
 }
+
+// TestIntegration_ModuleSelection_StatelessWithSingleMain: one storing server
+// cannot form a JetStream cluster, so the start of a stateless worker next to
+// it fails, and points to the client connection.
+func TestIntegration_ModuleSelection_StatelessWithSingleMain(t *testing.T) {
+	c := &statelessCluster{}
+	c.specs, c.routes = newClusterSpecs(t, 1)
+	ready := mono.WithJetStreamReadyTimeout(5 * time.Second)
+	main := newSelectionShop(t, append(c.options(c.specs[0], t.TempDir()), ready)...)
+	spec := clusterSpec{name: "worker", clientPort: freePort(t), clusterPort: freePort(t)}
+	worker := newSelectionShop(t, append(c.options(spec, t.TempDir()), mono.WithNATSStateless(), ready)...)
+	var wg sync.WaitGroup
+	var mainErr, workerErr error
+	wg.Go(func() { mainErr = main.app.Start(t.Context()) })
+	wg.Go(func() { workerErr = worker.app.Start(t.Context()) })
+	wg.Wait()
+	if err := errors.Join(worker.app.Stop(context.Background()), main.app.Stop(context.Background())); err != nil {
+		t.Errorf("Stop: %v", err)
+	}
+	if mainErr == nil {
+		t.Error("the single main application started as a cluster of one")
+	}
+	if workerErr == nil || !strings.Contains(workerErr.Error(), "a single main application cannot form a JetStream cluster") ||
+		!strings.Contains(workerErr.Error(), "MONO_NATS_URL") {
+		t.Errorf("Start of the worker = %v, want an error that names the single main application and MONO_NATS_URL", workerErr)
+	}
+}

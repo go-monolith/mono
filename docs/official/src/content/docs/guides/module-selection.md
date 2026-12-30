@@ -61,7 +61,7 @@ The worker needs no address and no other `main.go`. It finds the main applicatio
 Without any of the variables the application runs all its modules, as it does without the option. On a laptop nothing changes.
 
 :::note
-**Only one main application?** It cannot form a cluster. Let the workers connect to it as [clients](#client-workers) with `MONO_NATS_URL`.
+**Only one main application?** It cannot form a cluster, so `MONO_NATS_STATELESS` does not work. Let the workers connect to it with `MONO_NATS_URL`: see [One main application](#one-main-application).
 :::
 
 ## Settings
@@ -146,14 +146,24 @@ All processes of the application must use the same NATS. A worker does so in one
 Think of the cluster as a committee that keeps an archive. The main applications are members: they vote, and they hold the files. A stateless worker is staff in the same building. It talks to everyone directly, but has no vote and no files, so it can come and go.
 
 - **Scaling is safe.** JetStream needs a majority of its voting servers, and stateless ones do not count.
-- **Start waits for the cluster**, at most [`WithJetStreamReadyTimeout`](../api/framework.md#withjetstreamreadytimeout). If no server of the cluster stores data, for example because every process is stateless, `Start` fails and says so.
+- **Start waits for the cluster**, at most [`WithJetStreamReadyTimeout`](../api/framework.md#withjetstreamreadytimeout). If no server of the cluster stores data, for example because every process is stateless, `Start` fails and says so. It also fails when only one server stores data: use [`MONO_NATS_URL`](#one-main-application) then.
 - **Start waits for the routes too.** Until a server is connected to all others, a request can get lost. This takes about a third of a second, and a few seconds while a server named in the routes is down.
 - **Every server connects to every other one.** The number of connections grows with the square of the number of servers: in a test, 3 main applications with 16 stateless workers held 684 connections, and with 16 clients 28. We suggest clients above about 20 workers. This is a judgment from these counts, not a measured limit.
+- **The first start on an empty cluster is slow.** When a cluster of three starts for the first time and several processes create the same streams at once, most of them can wait 15 to 30 seconds for an answer that NATS never sends, and then go on. Main applications and client workers are affected too, also without a selection. Allow for it in startup probes. Later starts take about a third of a second.
 - **The cluster port must be open between all servers**, workers included, since NATS passes a message on over one route only. Pods that come and go need no configuration: the servers tell each other about new ones.
 - **A stateless worker is a full peer.** It needs the credentials of [`WithNATSClusterAuth`](clustering.md#route-authentication) and the certificate of [`WithNATSClusterTLS`](clustering.md#route-tls). Give them only to machines you trust like the main applications.
 
 :::caution
 **Do not autoscale full members.** Without `MONO_NATS_STATELESS`, a worker with `WithNATSClustering` and `WithJetStreamStorageDir` joins as a voting member, and still counts after it has stopped. With 3 main applications and 4 such workers, 4 of 7 servers are needed; when the workers stop, 3 are left. Streams whose replicas are on the main applications go on for a while, but no process can start any more, a restarted main application included. Replacing a single such worker a few times has the same effect.
+
+One main application with one such worker is no way around the [single main application](#one-main-application) either. The two run as a cluster of two, but both are needed for a majority: while the worker is down, the main application cannot restart.
+:::
+
+:::caution
+**Do not use one DNS name as the only route.** With a name that resolves to several servers, such as a bare headless Service (`nats://mono-cluster:6222`), some servers end up without a full connection to each other. A worker then fails to start, or starts and looks healthy while some requests fail: about 5% in our tests. A cluster of main applications has the same problem, also without a selection.
+
+- List every main application by its own name: `nats://mono-0.mono-cluster:6222,nats://mono-1.mono-cluster:6222,...`, with the full names of the [clustering guide](clustering.md#headless-service-and-routes) on Kubernetes.
+- If you must use one name, turn off route pooling on every server, with `cluster { pool_size: -1 }` in the file of [`WithNATSConfigFile`](../api/framework.md#withnatsconfigfile). `WithNATSClustering` is merged into that block.
 :::
 
 ### Client workers
@@ -171,6 +181,48 @@ By default the embedded server accepts any client that reaches its port, with ac
 
 - Require client certificates with [`WithNATSClientTLS`](clustering.md#client-tls) and a client CA, and give the workers `MONO_NATS_CA`, `MONO_NATS_CERT` and `MONO_NATS_KEY`.
 - Allow only the workers to reach the port, for example with a Kubernetes NetworkPolicy.
+
+### One main application
+
+With a single main application, run the workers as clients. A stateless worker cannot be used: JetStream needs at least two storing servers to form a cluster, so with one of them neither the main application nor the worker starts. Both wait for [`WithJetStreamReadyTimeout`](../api/framework.md#withjetstreamreadytimeout) (2 minutes by default) and fail. The error of the worker names the cause:
+
+```
+JetStream is not available: the servers of the cluster that store the data have no leader.
+Either there is only one of them, and a single main application cannot form a JetStream cluster: ...
+```
+
+The main application reports `JetStream system temporarily unavailable`.
+
+**1. Leave out the cluster options** of the main application, `WithNATSClustering` and `WithJetStreamDefaultReplicas`, and let its server listen on the network. If the same `main.go` also runs as a cluster elsewhere, add them only when there are routes:
+
+```go
+opts := []mono.MonoFrameworkOption{
+    mono.WithNATSHost("0.0.0.0"), // the workers connect to this server
+    mono.WithNATSPort(4222),
+    mono.WithJetStreamStorageDir("/data/jetstream"),
+    mono.WithDeploymentFromEnv(),
+}
+if len(routes) > 0 { // several main applications
+    opts = append(opts,
+        mono.WithNATSServerName(os.Getenv("POD_NAME")),
+        mono.WithNATSClustering("shop", "0.0.0.0", 6222, routes),
+        mono.WithJetStreamDefaultReplicas(3),
+    )
+}
+app, err := mono.NewMonoApplication(opts...)
+```
+
+**2. Start the workers with `MONO_NATS_URL`**, and without `MONO_NATS_STATELESS`:
+
+```bash
+# The main application
+MONO_MODULES_EXCEPT=image,pdf ./app
+
+# A worker, as many as you need
+MONO_MODULES=image,pdf MONO_NATS_URL=nats://main-host:4222 ./app
+```
+
+Protect the port as described under [Client workers](#client-workers). While the main application is down, the workers have no NATS; they reconnect when it is back.
 
 A selection together with [`WithNATSDontListen`](../api/framework.md#withnatsdontlisten) is rejected, since no other process could then run the idle modules.
 
@@ -255,7 +307,7 @@ Always use a selection, and do not leave modules out by registering them in some
 
 - **Nothing checks that every module runs somewhere.** Each process knows only its own selection. Keep the two lists the same, and watch for `no responders` errors.
 - **A worker with neither NATS setting starts and looks healthy.** It either runs alone and gets no work, or joins the cluster as a voting member. The warning in its start log says which.
-- **Tested on one machine.** Scaling, crashes and cold starts of stateless and client workers were tested with processes on one machine. Separate machines, the manifests above, and the `kv-jetstream` and `fs-jetstream` plugins on a stateless worker were not.
+- **Tested on one machine.** Scaling, crashes, cold starts and [the rollout](#roll-out-a-split) were tested with processes and containers on one machine, with embedded and external NATS servers and the `kv-jetstream` plugin. Separate machines, the manifests above, and the `fs-jetstream` plugin on a stateless worker were not.
 - **A middleware module that changes stream settings** during registration sees only the active modules' registrations. If a stream is shared by modules of different groups, set its settings in the modules instead.
 - **`Health` covers this process only.** Check every deployment.
 
@@ -265,8 +317,8 @@ Always use a selection, and do not leave modules out by registering them in some
 - [ ] `MONO_MODULES` of the workers and `MONO_MODULES_EXCEPT` of the main application name the same modules
 - [ ] Modules connected by a channel service are in one group
 - [ ] Connections and goroutines are started in `Start`
-- [ ] Every worker sets `MONO_NATS_STATELESS=true` or `MONO_NATS_URL`
-- [ ] Stateless workers: the cluster port is open between all servers, and the route credentials are set
+- [ ] Every worker sets `MONO_NATS_STATELESS=true` or `MONO_NATS_URL`; with a single main application, `MONO_NATS_URL`
+- [ ] Stateless workers: the routes list every main application by its own name, the cluster port is open between all servers, and the route credentials are set
 - [ ] Client workers: the client port requires a client certificate or is reachable by the workers only
 - [ ] Every deployment runs the same image
 

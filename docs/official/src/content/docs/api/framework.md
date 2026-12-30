@@ -553,6 +553,7 @@ mono.NewMonoApplication(
 
 - **Storage options are ignored:** `WithJetStreamStorageDir`, `WithJetStreamSyncInterval`, `WithJetStreamSyncAlways` and a `jetstream{}` block of the config file. The options can stay those of the storing applications.
 - **`Start` waits** until a server of the cluster answers for JetStream, at most [`WithJetStreamReadyTimeout`](#withjetstreamreadytimeout), and fails when none stores data. It first gives the routes up to two seconds to come up, because a request sent before that can get lost. Do not use it in a cluster without JetStream.
+- **Not for a single storing application:** it cannot form a JetStream cluster, so `Start` fails after the ready timeout. Use `MONO_NATS_URL` instead: see [One main application](../guides/module-selection.md#one-main-application).
 - **`Health().JetStream`** asks the cluster, with a request bounded by the context of `Health`. It leaves `MetaLeader` and `ClusterSize` empty.
 - **From the environment:** `MONO_NATS_STATELESS=true` with [`WithDeploymentFromEnv`](#withdeploymentfromenv).
 

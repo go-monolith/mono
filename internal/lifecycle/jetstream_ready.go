@@ -118,6 +118,13 @@ func (lm *lifecycleManager) waitForJetStream(ctx context.Context) (bool, error) 
 	case stateless && errors.Is(err, nats.ErrNoResponders):
 		return false, fmt.Errorf("JetStream is not available: no server of the cluster answers for it. This application is stateless "+
 			"(WithNATSStateless, MONO_NATS_STATELESS) and needs others that store the data: check the routes, and that not every application is stateless: %w", err)
+	case stateless && isTransientJetStreamError(err):
+		// Storing servers without a leader do not answer at first, and say
+		// "temporarily unavailable" (10008) some seconds later.
+		return false, fmt.Errorf("JetStream is not available: the servers of the cluster that store the data have no leader. "+
+			"Either there is only one of them, and a single main application cannot form a JetStream cluster: run it without WithNATSClustering, "+
+			"and connect this application to it as a client with MONO_NATS_URL instead of MONO_NATS_STATELESS (WithNATSStateless). "+
+			"Or most of them are down or unreachable: check them and the routes: %w", err)
 	default:
 		return false, fmt.Errorf("JetStream is not available: %w", err)
 	}
