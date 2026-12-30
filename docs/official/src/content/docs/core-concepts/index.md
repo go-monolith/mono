@@ -119,7 +119,7 @@ No. By default the application starts its own NATS server inside the process. Se
 
 **Can I scale only some modules?**
 
-Yes. Start the same binary again with `MONO_MODULES=image,pdf`, and it runs only these modules and shares the work with the main application over NATS. See the [Module Selection guide](../guides/module-selection.md).
+Yes. Start the same binary again with `MONO_MODULES=image,pdf` and `MONO_NATS_STATELESS=true`. It then runs only these modules, joins the cluster of the main applications, and shares the work with them. See the [Module Selection guide](../guides/module-selection.md).
 
 **Do I need JetStream?**
 

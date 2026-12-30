@@ -112,6 +112,10 @@ kubectl uncordon <node>
 
 The PodDisruptionBudget (`minAvailable: 2`) lets a drain evict one application pod. The evicted pod usually cannot run elsewhere: anti-affinity allows one pod per node, and on storage bound to a node its volume can't move. It stays Pending until the node is uncordoned. A second drain on another node meanwhile cannot evict its pod: `kubectl drain` keeps retrying the eviction until the budget allows it, which is once the first pod is back, so the cluster keeps its quorum. Pass `--timeout` to make it give up instead (the test used `--timeout=30s`). Drain one node at a time, and uncordon it before the next.
 
+## Autoscaling
+
+Do not autoscale the StatefulSet. A server that joins becomes a voting member of JetStream and still counts after it has stopped, so scaling down can leave the rest without a majority. Scale a Deployment of [stateless workers](../guides/module-selection.md#deploy-on-kubernetes) next to it, which have no vote.
+
 ## Losing Pods
 
 - **One pod down** (crash, node failure): nothing fails. Leaders on the lost server move within seconds; `/readyz` of the others reports `"available": true`.
@@ -221,5 +225,5 @@ Every strategy here keeps the framework's guarantees: stream consumer and cron m
 
 - [Clustering and Kubernetes guide](../guides/clustering.md): requirements, configuration, the baseline Kubernetes setup
 - [Kubernetes cluster example](../../../../../../examples/k8s-cluster/README.md): the manifests and application used for these tests
-- [Module selection guide](../guides/module-selection.md): some modules in a separate, autoscaled Deployment of the same image
+- [Module selection guide](../guides/module-selection.md): some modules in a separate, autoscaled Deployment of the same image, as stateless members of the cluster
 - [Upgrading guide](../guides/upgrading.md): framework version changes
