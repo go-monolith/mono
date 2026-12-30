@@ -7,6 +7,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -1231,6 +1232,39 @@ func WithModuleSelection(sel types.ModuleSelection) MonoFrameworkOption {
 	}
 }
 
+// WithNATSStateless makes the embedded NATS server join the cluster of
+// WithNATSClustering without JetStream storage and without a vote. Streams,
+// consumers and schedules work as usual, on the servers of the cluster that
+// store the data. The process can therefore be started and stopped freely, for
+// example by an autoscaler: the number of servers that JetStream needs for a
+// majority does not change. Without the option a server that joins becomes a
+// voting member, and stays one after it has stopped.
+//
+// The other options may stay those of the storing applications.
+// WithJetStreamStorageDir and the JetStream sync options are ignored, and
+// nothing is written to disk. Start waits up to WithJetStreamReadyTimeout until
+// the cluster answers, and fails when no server of it stores data.
+//
+// Every server of a cluster connects to every other one, so the number of
+// connections grows with the square of the number of servers, and a stateless
+// server needs the cluster port and the cluster's credentials. For very many
+// processes, or for a single storing application, which cannot form a cluster,
+// use a client instead (WithNATSExternalServer, MONO_NATS_URL).
+//
+// Example:
+//
+//	mono.NewMonoApplication(
+//	    mono.WithNATSServerName(os.Getenv("POD_NAME")),
+//	    mono.WithNATSClustering("shop", "0.0.0.0", 6222, routes),
+//	    mono.WithNATSStateless(),
+//	)
+func WithNATSStateless() MonoFrameworkOption {
+	return func(cfg *types.MonoFrameworkConfig) error {
+		cfg.NATSOptions.Stateless = true
+		return nil
+	}
+}
+
 // WithDeploymentFromEnv reads the module selection of this process, and the NATS
 // it connects to, from environment variables when the application is created.
 // One binary with one main.go can so be deployed whole or as separately scaled
@@ -1238,6 +1272,8 @@ func WithModuleSelection(sel types.ModuleSelection) MonoFrameworkOption {
 //
 //	MONO_MODULES         modules to run, comma separated (all others idle)
 //	MONO_MODULES_EXCEPT  modules not to run (all others active)
+//	MONO_NATS_STATELESS  true: join the cluster of WithNATSClustering without
+//	                     storage and without a vote (see WithNATSStateless)
 //	MONO_NATS_URL        connect to this NATS instead of embedding a server;
 //	                     the options of the embedded server are then ignored
 //	MONO_NATS_CREDS, MONO_NATS_USER, MONO_NATS_PASSWORD, MONO_NATS_CA,
@@ -1259,6 +1295,17 @@ func WithDeploymentFromEnv() MonoFrameworkOption {
 		urls, err := envList("MONO_NATS_URL")
 		if err != nil {
 			return err
+		}
+		if v := strings.TrimSpace(os.Getenv("MONO_NATS_STATELESS")); v != "" {
+			stateless, err := strconv.ParseBool(v)
+			switch {
+			case err != nil:
+				return errors.WrapInvalidConfiguration(0, "MONO_NATS_STATELESS", v, "it must be true or false")
+			case stateless && len(urls) > 0:
+				return errors.WrapInvalidConfiguration(0, "MONO_NATS_STATELESS", v,
+					"it cannot be combined with MONO_NATS_URL: with a URL the process is a client and has no server")
+			}
+			cfg.NATSOptions.Stateless = stateless
 		}
 		if sel := (types.ModuleSelection{Only: only, Except: except}); sel.Enabled() {
 			if err := WithModuleSelection(sel)(cfg); err != nil {

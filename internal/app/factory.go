@@ -149,6 +149,10 @@ func buildNATSOptions(cfg types.NATSOptions) []nats.NATSOption {
 		opts = append(opts, nats.WithJetStream(cfg.JetStreamDir))
 	}
 
+	if cfg.Stateless {
+		opts = append(opts, nats.WithStateless())
+	}
+
 	// Add JetStream domain if configured
 	if cfg.JetStreamDomain != "" {
 		opts = append(opts, nats.WithJetStreamDomain(cfg.JetStreamDomain))

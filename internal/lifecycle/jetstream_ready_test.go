@@ -231,6 +231,24 @@ func TestWaitForJetStream(t *testing.T) {
 			t.Fatalf("enabled=%v err=%v", enabled, err)
 		}
 	})
+	t.Run("stateless waits for its first route", func(t *testing.T) {
+		es := &readyEventStream{mockEventStream: &mockEventStream{}, errs: []error{jetstream.ErrJetStreamNotEnabled, jetstream.ErrJetStreamNotEnabled}}
+		lm, _ := newReadyTestManager(es)
+		lm.SetStateless(true)
+		if enabled, err := lm.waitForJetStream(context.Background()); !enabled || err != nil || es.calls != 3 {
+			t.Fatalf("enabled=%v err=%v calls=%d", enabled, err, es.calls)
+		}
+	})
+	t.Run("stateless without a server that stores data", func(t *testing.T) {
+		es := &readyEventStream{mockEventStream: &mockEventStream{}, errs: slices.Repeat([]error{jetstream.ErrJetStreamNotEnabled}, 1000)}
+		lm, _ := newReadyTestManager(es)
+		lm.SetStateless(true)
+		lm.SetJetStreamReadyTimeout(300 * time.Millisecond)
+		_, err := lm.waitForJetStream(context.Background())
+		if err == nil || !strings.Contains(err.Error(), "not every application is stateless") {
+			t.Fatalf("err = %v, want one that explains the missing storage", err)
+		}
+	})
 	t.Run("other error fails", func(t *testing.T) {
 		es := &readyEventStream{mockEventStream: &mockEventStream{}, errs: []error{errors.New("boom")}}
 		lm, _ := newReadyTestManager(es)

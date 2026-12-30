@@ -158,6 +158,10 @@ type NATSOptions struct {
 	JetStreamEnabled bool   // Track if JetStream is requested
 	JetStreamDomain  string // JetStream domain for multi-tenancy
 	JetStreamDir     string // JetStream storage directory
+	// Stateless makes the embedded server join its cluster without JetStream
+	// storage and without a vote (WithNATSStateless); JetStreamEnabled and
+	// JetStreamDir are then ignored.
+	Stateless bool
 	// JetStreamSyncInterval and JetStreamSyncAlways set when JetStream data
 	// is synced to disk (WithJetStreamSyncInterval, WithJetStreamSyncAlways);
 	// at most one is set. Zero and false leave it to the config file or to

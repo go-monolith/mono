@@ -272,6 +272,12 @@ func (m *natsManager) Start(ctx context.Context) error {
 		opts.TLSTimeout = autoTLSHandshakeTimeout
 	}
 
+	// A stateless server stores nothing, also when the file has a jetstream{}
+	// block.
+	if m.config.Stateless {
+		opts.JetStream, m.config.JetStreamEnabled = false, false
+	}
+
 	// Configure JetStream if enabled
 	if m.config.JetStreamEnabled {
 		opts.JetStream = true
@@ -356,6 +362,9 @@ func (m *natsManager) Start(ctx context.Context) error {
 	}
 	if err := validateClusteredJetStream(opts); err != nil {
 		return err
+	}
+	if m.config.Stateless && (opts.Cluster.Port == 0 || len(opts.Routes) == 0) {
+		return fmt.Errorf("%w: a stateless server needs a cluster with a route to the servers that store the data", monoerrors.ErrInvalidConfiguration)
 	}
 
 	// Bring the ACME challenge listener up before anything can trigger
@@ -517,6 +526,20 @@ func (m *natsManager) Start(ctx context.Context) error {
 		// its consumers, and since v2.14.10 a non-durable one is deleted
 		// about 5s later unless it is pulled (see protect.go).
 		m.startConsumerProtection(js)
+	}
+
+	// The client of a stateless server's JetStream talks to the other servers
+	// of the cluster. They look after their consumers themselves.
+	if m.config.Stateless {
+		js, err := jetstream.New(conn)
+		if err != nil {
+			conn.Close()
+			ns.Shutdown()
+			m.server = nil
+			m.conn = nil
+			return fmt.Errorf("failed to create JetStream client: %w", err)
+		}
+		m.js = js
 	}
 
 	startupOK = true
@@ -744,7 +767,7 @@ func (m *natsManager) JetStream() (jetstream.JetStream, error) {
 
 	// In client-only mode the external server decides whether JetStream is
 	// available; the client is always there.
-	if !m.config.JetStreamEnabled && m.config.External == nil {
+	if !m.config.JetStreamEnabled && !m.config.Stateless && m.config.External == nil {
 		return nil, fmt.Errorf("JetStream not enabled")
 	}
 
@@ -802,18 +825,29 @@ func (m *natsManager) ServerInfo() ServerInfo {
 }
 
 // JetStreamHealth reports the JetStream state of the embedded server, read
-// locally (server.Jsz without accounts), so it is cheap enough for a probe.
+// locally (server.Jsz without accounts), so it is cheap enough for a probe. A
+// stateless server asks the cluster instead, with a request bounded by ctx.
 // It returns nil when the server is not running or JetStream is not enabled.
 func (m *natsManager) JetStreamHealth(ctx context.Context) *types.JetStreamHealth {
 	m.mu.RLock()
 	ns := m.server
 	external, js := m.external, m.js
+	stateless := ns != nil && m.config.Stateless
 	m.mu.RUnlock()
 	if external {
 		if js == nil {
 			return nil
 		}
 		return externalJetStreamHealth(ctx, js)
+	}
+	if stateless && js != nil {
+		// The servers of the cluster that store the data answer.
+		h := externalJetStreamHealth(ctx, js)
+		if h == nil {
+			h = &types.JetStreamHealth{Message: "no server of the cluster answers for JetStream"}
+		}
+		h.Clustered = true
+		return h
 	}
 	if ns == nil || !ns.JetStreamEnabled() {
 		return nil

@@ -59,6 +59,7 @@ type lifecycleManager struct {
 	consumerRecords            []*ConsumerRecord             // every pull consumer with its counters
 	statsLogInterval           time.Duration                 // period of the Debug stats log (0 = off)
 	serviceDiscovery           *types.ServiceDiscoveryConfig // NATS services protocol responders (nil = off)
+	stateless                  bool                          // JetStream is on other servers of the cluster
 	selection                  types.ModuleSelection         // the modules this process runs (zero: all)
 	strictBoundaries           bool                          // reject boundary violations instead of recording them
 	boundaries                 map[string]*boundary.Recorder // boundary observations by module, for ModuleBoundaries
@@ -430,6 +431,14 @@ func (lm *lifecycleManager) resetSubscriptionState() {
 	if n := lm.inFlightHandlers.Load(); n > 0 {
 		lm.logger.Warn("Fetch loop handlers still running after failed Start teardown", "count", n)
 	}
+}
+
+// SetStateless says that the other servers of the cluster provide JetStream.
+// Must be called before Start.
+func (lm *lifecycleManager) SetStateless(stateless bool) {
+	lm.mu.Lock()
+	defer lm.mu.Unlock()
+	lm.stateless = stateless
 }
 
 // SetServiceDiscovery enables the NATS services protocol responders for the

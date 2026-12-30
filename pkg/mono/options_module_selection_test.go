@@ -43,11 +43,12 @@ func TestNewMonoApplication_ModuleSelectionNeedsReachableNATS(t *testing.T) {
 
 func TestWithDeploymentFromEnv(t *testing.T) {
 	tests := []struct {
-		name    string
-		env     map[string]string
-		want    types.ModuleSelection
-		nats    *types.ExternalNATSConfig
-		wantErr bool
+		name      string
+		env       map[string]string
+		want      types.ModuleSelection
+		stateless bool
+		nats      *types.ExternalNATSConfig
+		wantErr   bool
 	}{
 		{name: "nothing set"},
 		{name: "empty values", env: map[string]string{"MONO_MODULES": "", "MONO_MODULES_EXCEPT": " ", "MONO_NATS_URL": ""}},
@@ -79,6 +80,15 @@ func TestWithDeploymentFromEnv(t *testing.T) {
 		},
 		{name: "credentials without a URL", env: map[string]string{"MONO_NATS_PASSWORD": "secret"}, wantErr: true},
 		{name: "a CA without a URL", env: map[string]string{"MONO_MODULES": "image", "MONO_NATS_CA": "/tls/ca.pem"}, wantErr: true},
+		{
+			name:      "stateless worker",
+			env:       map[string]string{"MONO_MODULES": "image", "MONO_NATS_STATELESS": "true"},
+			want:      types.ModuleSelection{Only: []string{"image"}},
+			stateless: true,
+		},
+		{name: "stateless off", env: map[string]string{"MONO_NATS_STATELESS": "false", "MONO_NATS_URL": "nats://core:4222"}, nats: &types.ExternalNATSConfig{URLs: []string{"nats://core:4222"}}},
+		{name: "stateless with a URL", env: map[string]string{"MONO_NATS_STATELESS": "true", "MONO_NATS_URL": "nats://core:4222"}, wantErr: true},
+		{name: "stateless is not a boolean", env: map[string]string{"MONO_NATS_STATELESS": "yes"}, wantErr: true},
 		{name: "both selections", env: map[string]string{"MONO_MODULES": "image", "MONO_MODULES_EXCEPT": "pdf"}, wantErr: true},
 		{name: "separators only in MONO_MODULES", env: map[string]string{"MONO_MODULES": ","}, wantErr: true},
 		{name: "separators only in MONO_MODULES_EXCEPT", env: map[string]string{"MONO_MODULES_EXCEPT": ", ,"}, wantErr: true},
@@ -89,7 +99,7 @@ func TestWithDeploymentFromEnv(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			for _, name := range []string{
 				"MONO_MODULES", "MONO_MODULES_EXCEPT", "MONO_NATS_URL", "MONO_NATS_CREDS", "MONO_NATS_USER",
-				"MONO_NATS_PASSWORD", "MONO_NATS_CA", "MONO_NATS_CERT", "MONO_NATS_KEY",
+				"MONO_NATS_PASSWORD", "MONO_NATS_CA", "MONO_NATS_CERT", "MONO_NATS_KEY", "MONO_NATS_STATELESS",
 			} {
 				t.Setenv(name, tt.env[name])
 			}
@@ -106,6 +116,9 @@ func TestWithDeploymentFromEnv(t *testing.T) {
 			}
 			if got := cfg.ModuleSelection; !slices.Equal(got.Only, tt.want.Only) || !slices.Equal(got.Except, tt.want.Except) {
 				t.Errorf("ModuleSelection = %+v, want %+v", got, tt.want)
+			}
+			if got := cfg.NATSOptions.Stateless; got != tt.stateless {
+				t.Errorf("Stateless = %v, want %v", got, tt.stateless)
 			}
 			got := cfg.DeploymentNATS
 			if (got == nil) != (tt.nats == nil) {
@@ -154,5 +167,28 @@ func TestWithDeploymentFromEnv_DropsEmbeddedServerOptions(t *testing.T) {
 	}
 	if err := app.Stop(t.Context()); err != nil {
 		t.Errorf("Stop: %v", err)
+	}
+}
+
+// TestNewMonoApplication_StatelessNeedsCluster: a stateless server stores
+// nothing, so it is rejected without a cluster that does.
+func TestNewMonoApplication_StatelessNeedsCluster(t *testing.T) {
+	stateless := mono.WithNATSStateless()
+	tests := []struct {
+		name    string
+		opts    []mono.MonoFrameworkOption
+		message string
+	}{
+		{"no cluster", []mono.MonoFrameworkOption{mono.WithJetStreamStorageDir(t.TempDir())}, "WithNATSClustering"},
+		{"no routes", []mono.MonoFrameworkOption{mono.WithNATSClustering("c", "127.0.0.1", 16222, nil)}, "routes"},
+		{"external server", []mono.MonoFrameworkOption{mono.WithNATSExternalServer(types.ExternalNATSConfig{URLs: []string{"nats://127.0.0.1:1"}})}, "WithNATSStateless"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := mono.NewMonoApplication(append(tt.opts, stateless)...)
+			if !monoerrors.IsConfigurationError(err) || !strings.Contains(err.Error(), tt.message) {
+				t.Fatalf("err = %v, want a configuration error with %q", err, tt.message)
+			}
+		})
 	}
 }

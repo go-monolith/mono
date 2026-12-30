@@ -104,6 +104,11 @@ type LifecycleManager interface {
 	// before Start.
 	SetStrictModuleBoundaries(strict bool)
 
+	// SetStateless says that JetStream is provided by the other servers of the
+	// cluster, so that Start waits for them instead of taking JetStream for
+	// disabled while no route is up yet. Must be called before Start.
+	SetStateless(stateless bool)
+
 	// ModuleBoundaries returns the boundary report of every started module.
 	ModuleBoundaries() []types.ModuleBoundaryReport
 

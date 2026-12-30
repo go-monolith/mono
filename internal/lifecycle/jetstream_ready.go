@@ -91,13 +91,23 @@ func (lm *lifecycleManager) waitForJetStream(ctx context.Context) (bool, error) 
 		// One request, answered at once when a leader exists: probe often.
 		probeCtx, cancel := context.WithTimeout(ctx, jetStreamProbeTimeout)
 		defer cancel()
-		return ready.Ready(probeCtx)
+		err := ready.Ready(probeCtx)
+		// The server of a stateless application has no JetStream of its own.
+		// Until its first route is up nobody answers, which nats.go reports
+		// as "not enabled": wait for the cluster instead of going on without.
+		if lm.stateless && isJetStreamNotEnabled(err) {
+			return nats.ErrNoResponders
+		}
+		return err
 	})
 	switch {
 	case err == nil:
 		return true, nil
 	case isJetStreamNotEnabled(err):
 		return false, nil
+	case lm.stateless && errors.Is(err, nats.ErrNoResponders):
+		return false, fmt.Errorf("JetStream is not available: no server of the cluster answers for it. This application is stateless "+
+			"(WithNATSStateless, MONO_NATS_STATELESS) and needs others that store the data: check the routes, and that not every application is stateless: %w", err)
 	default:
 		return false, fmt.Errorf("JetStream is not available: %w", err)
 	}

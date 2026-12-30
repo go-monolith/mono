@@ -59,6 +59,9 @@ func NewMonoApplication(opts ...MonoFrameworkOption) (MonoApplication, error) {
 	if err := validateExternalServerOptions(cfg.NATSOptions); err != nil {
 		return nil, err
 	}
+	if err := applyStateless(&cfg.NATSOptions); err != nil {
+		return nil, err
+	}
 	if err := validateClusterOptions(cfg.NATSOptions); err != nil {
 		return nil, err
 	}
@@ -93,6 +96,7 @@ func NewMonoApplication(opts ...MonoFrameworkOption) (MonoApplication, error) {
 		ServiceDiscovery:           cfg.ServiceDiscovery,
 		StrictModuleBoundaries:     cfg.StrictModuleBoundaries,
 		ModuleSelection:            cfg.ModuleSelection,
+		Stateless:                  cfg.NATSOptions.Stateless,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to create framework: %w", err)
@@ -110,6 +114,23 @@ func clientOnlyOptions(o types.NATSOptions, ext *types.ExternalNATSConfig) types
 		ClientOptions:       o.ClientOptions,
 		External:            ext,
 	}
+}
+
+// applyStateless drops the JetStream storage of a stateless embedded server
+// (WithNATSStateless), and rejects one that has no cluster to rely on. With a
+// config file the embedded server checks the merged cluster{} block instead.
+func applyStateless(o *types.NATSOptions) error {
+	if !o.Stateless {
+		return nil
+	}
+	if o.ConfigFile == "" && (o.ClusterName == "" || len(o.ClusterRoutes) == 0) {
+		return errors.WrapInvalidConfiguration(0, "WithNATSStateless", o.ClusterName,
+			"a stateless server (MONO_NATS_STATELESS) keeps its data on the other servers of a cluster: it needs WithNATSClustering with their routes. "+
+				"To use the NATS server of a single application, set MONO_NATS_URL instead")
+	}
+	o.JetStreamEnabled, o.JetStreamDir = false, ""
+	o.JetStreamSyncInterval, o.JetStreamSyncAlways = 0, false
+	return nil
 }
 
 // validateExternalServerOptions rejects the options of the embedded server
@@ -131,6 +152,7 @@ func validateExternalServerOptions(o types.NATSOptions) error {
 		{o.LogDebug || o.LogTrace || o.LogSysTrace, "WithNATSLogging"},
 		{o.MaxPayloadSet, "WithNATSMaxPayload"},
 		{o.ClusterName != "", "WithNATSClustering"},
+		{o.Stateless, "WithNATSStateless"},
 		{o.ServerName != "", "WithNATSServerName"},
 		{o.ClusterUsername != "" || o.ClusterPassword != "", "WithNATSClusterAuth"},
 		{o.ClusterTLSCertFile != "" || o.ClusterTLSKeyFile != "" || o.ClusterTLSCAFile != "", "WithNATSClusterTLS"},

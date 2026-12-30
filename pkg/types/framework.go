@@ -157,7 +157,9 @@ type FrameworkHealth struct {
 }
 
 // JetStreamHealth is the JetStream part of FrameworkHealth, read from the
-// embedded server without a network request.
+// embedded server without a network request. A stateless server
+// (WithNATSStateless) asks its cluster, and leaves MetaLeader and ClusterSize
+// empty.
 type JetStreamHealth struct {
 	// Available is true when JetStream can serve requests from this server:
 	// it is enabled and, in a cluster, the meta group has a leader.

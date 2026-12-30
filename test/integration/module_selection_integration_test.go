@@ -8,10 +8,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/go-monolith/mono"
 	"github.com/go-monolith/mono/middleware/requestid"
@@ -445,4 +450,160 @@ func TestIntegration_DeploymentFromEnv_Creds(t *testing.T) {
 		t.Fatal(err)
 	}
 	runSmoke(t, app)
+}
+
+// statelessCluster is the test application as a cluster of three storing
+// processes, which run everything but image and thumbs.
+type statelessCluster struct {
+	specs  []clusterSpec
+	routes []string
+	core   []*selectionShop
+}
+
+// options returns the options every process of the cluster has in common: those
+// of its main.go.
+func (c *statelessCluster) options(spec clusterSpec, storeDir string) []mono.MonoFrameworkOption {
+	return []mono.MonoFrameworkOption{
+		mono.WithNATSPort(spec.clientPort),
+		mono.WithNATSServerName(spec.name),
+		mono.WithNATSClustering("selection", "127.0.0.1", spec.clusterPort, c.routes),
+		mono.WithJetStreamStorageDir(storeDir),
+		mono.WithJetStreamDefaultReplicas(3),
+		mono.WithCustomLogger(&noOpsLogger{}),
+	}
+}
+
+func (c *statelessCluster) start(t *testing.T) {
+	t.Helper()
+	var wg sync.WaitGroup
+	errs := make([]error, len(c.specs))
+	for i, spec := range c.specs {
+		shop := newSelectionShop(t, append(c.options(spec, t.TempDir()),
+			mono.WithModuleSelection(types.ModuleSelection{Except: []string{"image", "thumbs"}}))...)
+		c.core = append(c.core, shop)
+		wg.Go(func() { errs[i] = shop.app.Start(t.Context()) })
+		t.Cleanup(func() {
+			if err := shop.app.Stop(context.Background()); err != nil {
+				t.Errorf("Stop: %v", err)
+			}
+		})
+	}
+	wg.Wait()
+	if err := errors.Join(errs...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// worker returns a stateless process for image and thumbs. It has the options
+// of the others and differs in its environment only.
+func (c *statelessCluster) worker(t *testing.T, name string) (shop *selectionShop, storeDir string) {
+	t.Helper()
+	t.Setenv("MONO_MODULES", "image,thumbs")
+	t.Setenv("MONO_NATS_STATELESS", "true")
+	storeDir = filepath.Join(t.TempDir(), "js")
+	spec := clusterSpec{name: name, clientPort: freePort(t), clusterPort: freePort(t)}
+	return newSelectionShop(t, append(c.options(spec, storeDir), mono.WithDeploymentFromEnv())...), storeDir
+}
+
+// TestIntegration_ModuleSelection_StatelessWorkers: four stateless workers join
+// a cluster of three and leave it again. The first one starts before the
+// cluster and waits for it. Calls, stream events and a cron service work on the
+// workers, and JetStream keeps its three voting servers: a server that joined
+// with storage would still count after it left, and the three that remain would
+// be no majority of seven.
+func TestIntegration_ModuleSelection_StatelessWorkers(t *testing.T) {
+	c := &statelessCluster{}
+	c.specs, c.routes = newClusterSpecs(t, 3)
+
+	first, storeDir := c.worker(t, "worker-0")
+	firstStarted := make(chan error, 1)
+	go func() { firstStarted <- first.app.Start(t.Context()) }()
+	select {
+	case err := <-firstStarted:
+		t.Fatalf("Start of the worker returned %v before the cluster was there", err)
+	case <-time.After(time.Second):
+	}
+	c.start(t)
+	if err := <-firstStarted; err != nil {
+		t.Fatalf("Start of the worker: %v", err)
+	}
+
+	workers := []*selectionShop{first}
+	for i := 1; i < 4; i++ {
+		w, _ := c.worker(t, fmt.Sprintf("worker-%d", i))
+		if err := w.app.Start(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		workers = append(workers, w)
+	}
+	if h := first.app.Health(t.Context()).JetStream; h == nil || !h.Available || !h.Clustered {
+		t.Errorf("health of a worker: JetStream = %+v, want the cluster's", h)
+	}
+	if _, err := os.Stat(storeDir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("storage directory of a worker: %v, want none", err)
+	}
+
+	resize, err := c.core[0].orders.deps["image"].GetRequestReplyService("resize")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const n = 40
+	for i := range n {
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		reply, err := resize.Call(ctx, []byte("7"))
+		cancel()
+		if err != nil || string(reply.Data) != "thumb of user 7" {
+			t.Fatalf("call %d = %v, %v", i, reply, err)
+		}
+		if err := selectionOrderPlaced.Publish(c.core[i%3].orders.eventBus, selectionEvent{ID: i}, nil); err != nil {
+			t.Fatalf("publish %d: %v", i, err)
+		}
+	}
+	waitFor(t, 30*time.Second, func() bool {
+		var events, ticks int64
+		for _, w := range workers {
+			events += w.events.Load()
+			ticks += w.ticks.Load()
+		}
+		return events >= n && ticks > 0
+	})
+
+	for _, w := range workers {
+		if err := w.app.Stop(context.Background()); err != nil {
+			t.Errorf("Stop of a worker: %v", err)
+		}
+	}
+	for i, core := range c.core {
+		if h := core.app.Health(t.Context()).JetStream; h == nil || !h.Available || h.ClusterSize != 3 {
+			t.Errorf("server %d after the workers left: JetStream = %+v, want available with 3 servers", i, h)
+		}
+	}
+	// A write that needs the majority of the whole cluster, not of one stream.
+	js := clusterJS(t, c.specs[0].clientPort)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	if _, err := js.CreateStream(ctx, jetstream.StreamConfig{Name: "AFTER", Subjects: []string{"after"}, Replicas: 3}); err != nil {
+		t.Errorf("create a stream after the workers left: %v", err)
+	}
+	next, _ := c.worker(t, "worker-next")
+	startWorkerPoolApp(t, next.app)
+}
+
+// TestIntegration_ModuleSelection_EveryServerStateless: without a server that
+// stores data the start fails, and says why.
+func TestIntegration_ModuleSelection_EveryServerStateless(t *testing.T) {
+	c := &statelessCluster{}
+	c.specs, c.routes = newClusterSpecs(t, 2)
+	var wg sync.WaitGroup
+	errs := make([]error, len(c.specs))
+	for i, spec := range c.specs {
+		shop := newSelectionShop(t, append(c.options(spec, t.TempDir()), mono.WithNATSStateless(), mono.WithJetStreamReadyTimeout(3*time.Second))...)
+		wg.Go(func() { errs[i] = errors.Join(shop.app.Start(t.Context()), shop.app.Stop(context.Background())) })
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err == nil || !strings.Contains(err.Error(), "not every application is stateless") {
+			t.Errorf("server %d: Start = %v, want an error that explains the missing storage", i, err)
+		}
+	}
 }
