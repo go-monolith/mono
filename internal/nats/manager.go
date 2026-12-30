@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/url"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -89,6 +90,9 @@ type natsManager struct {
 
 	// routeCount is the number of different servers in the configured routes.
 	routeCount int
+
+	// routeCheckStop ends WarnSharedRouteNames; nil without routes.
+	routeCheckStop context.CancelFunc
 
 	// external is true while the manager is connected to an external
 	// server (client-only mode); server is nil then.
@@ -463,6 +467,12 @@ func (m *natsManager) Start(ctx context.Context) error {
 		logAttrs = append(logAttrs, "client_tls", true)
 	}
 	m.logger.Info("NATS server started", logAttrs...)
+	// Without pooling a route is one connection, which cannot be split.
+	if len(opts.Routes) > 0 && opts.Cluster.PoolSize >= 0 {
+		checkCtx, cancel := context.WithCancel(context.Background())
+		m.routeCheckStop = cancel
+		go WarnSharedRouteNames(checkCtx, slices.Clone(opts.Routes), ownAddresses(), net.DefaultResolver.LookupHost, m.logger.Warn)
+	}
 	if fileLeavesHostOpen {
 		m.logger.Warn("NATS client listener accepts connections on all interfaces: the config file sets no host and WithNATSHost was not used, "+
 			"so nats-server's default applies instead of the framework's loopback default. "+
@@ -477,6 +487,7 @@ func (m *natsManager) Start(ctx context.Context) error {
 	// obtained here is immediately usable.
 	if m.autoTLS != nil {
 		if err := m.autoTLS.prewarm(ctx); err != nil {
+			m.stopRouteCheck()
 			ns.Shutdown()
 			m.server = nil
 			return err
@@ -490,6 +501,7 @@ func (m *natsManager) Start(ctx context.Context) error {
 		// Use in-process connection via net.Pipe
 		conn, err = nats.Connect("", append([]nats.Option{nats.InProcessServer(inProcessProvider{ns})}, clientOpts...)...)
 		if err != nil {
+			m.stopRouteCheck()
 			ns.Shutdown()
 			m.server = nil
 			return fmt.Errorf("failed to create in-process connection to NATS server: %w", err)
@@ -509,6 +521,7 @@ func (m *natsManager) Start(ctx context.Context) error {
 		clientURL := "nats://" + net.JoinHostPort(m.config.Host, strconv.Itoa(m.config.Port))
 		conn, err = nats.Connect(clientURL, clientOpts...)
 		if err != nil {
+			m.stopRouteCheck()
 			ns.Shutdown()
 			m.server = nil
 			return fmt.Errorf("failed to connect to NATS server: %w", err)
@@ -523,6 +536,7 @@ func (m *natsManager) Start(ctx context.Context) error {
 		js, err := jetstream.New(conn)
 		if err != nil {
 			conn.Close()
+			m.stopRouteCheck()
 			ns.Shutdown()
 			m.server = nil
 			m.conn = nil
@@ -543,6 +557,7 @@ func (m *natsManager) Start(ctx context.Context) error {
 		js, err := jetstream.New(conn)
 		if err != nil {
 			conn.Close()
+			m.stopRouteCheck()
 			ns.Shutdown()
 			m.server = nil
 			m.conn = nil
@@ -553,6 +568,15 @@ func (m *natsManager) Start(ctx context.Context) error {
 
 	startupOK = true
 	return nil
+}
+
+// stopRouteCheck ends WarnSharedRouteNames of a start that failed. The caller
+// holds m.mu.
+func (m *natsManager) stopRouteCheck() {
+	if m.routeCheckStop != nil {
+		m.routeCheckStop()
+		m.routeCheckStop = nil
+	}
 }
 
 // Stop gracefully stops the NATS server.
@@ -566,11 +590,14 @@ func (m *natsManager) Stop(ctx context.Context) error {
 		return fmt.Errorf("NATS server not started")
 	}
 	m.logger.Info("Stopping NATS server")
-	conn := m.conn
-	m.conn = nil
+	conn, stopRouteCheck := m.conn, m.routeCheckStop
+	m.conn, m.routeCheckStop = nil, nil
 	m.mu.Unlock()
 
 	m.StopConsumerProtection()
+	if stopRouteCheck != nil {
+		stopRouteCheck()
+	}
 
 	// Drain the client connection before stopping the server: closing it
 	// outright can drop a message the server has already routed back to this

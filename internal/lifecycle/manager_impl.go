@@ -1626,10 +1626,10 @@ func (lm *lifecycleManager) setupNATSSubscriptions(ctx context.Context) error {
 
 			case types.ServiceTypeStreamConsumer:
 				// Setup JetStream stream consumer. Retried while JetStream is
-				// not ready (see retryJetStream): the fetch loop starts only
+				// not ready (see retryStreamSetup): the fetch loop starts only
 				// after the last JetStream call, so a failed attempt leaves
 				// nothing running.
-				if err := lm.retryJetStream(ctx, "set up stream consumer "+entry.Name, func(ctx context.Context) error {
+				if err := lm.retryStreamSetup(ctx, "set up stream consumer "+entry.Name, func(ctx context.Context) error {
 					return lm.setupStreamConsumer(ctx, entry)
 				}); err != nil {
 					return fmt.Errorf("failed to setup stream consumer %s: %w", entry.Name, err)
@@ -1638,7 +1638,7 @@ func (lm *lifecycleManager) setupNATSSubscriptions(ctx context.Context) error {
 			case types.ServiceTypeCron:
 				// Setup server-side cron schedule + durable consumer, retried
 				// like a stream consumer.
-				if err := lm.retryJetStream(ctx, "set up cron service "+entry.Name, func(ctx context.Context) error {
+				if err := lm.retryStreamSetup(ctx, "set up cron service "+entry.Name, func(ctx context.Context) error {
 					return lm.setupCronService(ctx, entry)
 				}); err != nil {
 					return fmt.Errorf("failed to setup cron service %s: %w", entry.Name, err)
@@ -1733,7 +1733,7 @@ func (lm *lifecycleManager) setupNATSSubscriptions(ctx context.Context) error {
 				if entry.Module != nil && lm.isIdle(entry.Module.Name()) {
 					continue
 				}
-				if err := lm.retryJetStream(ctx, "set up event stream consumer "+entry.EventDef.Name, func(ctx context.Context) error {
+				if err := lm.retryStreamSetup(ctx, "set up event stream consumer "+entry.EventDef.Name, func(ctx context.Context) error {
 					return lm.setupEventStreamConsumer(ctx, entry, durables[i])
 				}); err != nil {
 					return fmt.Errorf("failed to setup event stream consumer for %s.%s: %w",
@@ -2733,6 +2733,9 @@ func (lm *lifecycleManager) setupCronService(ctx context.Context, entry *types.S
 		if err = lm.streamPlan.ExplainSubjectsOverlap(ctx, es, streamCfg, owner, err); errors.Is(err, monoerrors.ErrStreamSubjectsOverlap) {
 			return fmt.Errorf("failed to create cron schedule stream %q: %w", streamName, err)
 		}
+		if errors.Is(err, monoerrors.ErrMessageSchedulesNotSupported) {
+			return fmt.Errorf("failed to create cron schedule stream: %w", err)
+		}
 		return fmt.Errorf("failed to create cron schedule stream %q (server may not support message schedules; requires nats-server v2.14+): %w", streamName, err)
 	}
 
@@ -2780,7 +2783,7 @@ func (lm *lifecycleManager) setupCronService(ctx context.Context, entry *types.S
 	// interval.
 	published, err := EnsureCronSchedule(ctx, es, streamName, entry)
 	if err != nil {
-		return fmt.Errorf("failed to set up cron schedule %q: %w", entry.Name, err)
+		return fmt.Errorf("failed to set up cron schedule %q: %w", entry.Name, explainScheduleRejection(err))
 	}
 	if published {
 		lm.logger.Info("Cron schedule published",

@@ -117,7 +117,7 @@ func HasConsumerLimits(cfg types.StreamConfig) bool {
 func (lm *lifecycleManager) WriteStream(ctx context.Context, es types.EventStream, cfg types.StreamConfig, owner string) (jetstream.Stream, error) {
 	stream, err := es.CreateOrUpdateStream(ctx, cfg)
 	if err == nil {
-		return stream, nil
+		return stream, checkMsgSchedules(cfg, stream)
 	}
 	if violators := ConsumerLimitViolators(err); len(violators) > 0 && cfg.ConsumerLimits.MaxAckPending > 0 {
 		lowered, lowerErr := lm.LowerMaxAckPending(ctx, es, cfg, violators)
@@ -127,11 +127,24 @@ func (lm *lifecycleManager) WriteStream(ctx context.Context, es types.EventStrea
 		}
 		if lowered > 0 {
 			if stream, err = es.CreateOrUpdateStream(ctx, cfg); err == nil {
-				return stream, nil
+				return stream, checkMsgSchedules(cfg, stream)
 			}
 		}
 	}
 	return nil, lm.ExplainStreamWriteError(ctx, es, cfg, owner, err)
+}
+
+// checkMsgSchedules returns ErrMessageSchedulesNotSupported when cfg enables
+// message schedules and the stream the server returned for it has none. A
+// server that does not know a setting ignores it without an error.
+func checkMsgSchedules(cfg types.StreamConfig, stream jetstream.Stream) error {
+	if !cfg.AllowMsgSchedules || stream == nil {
+		return nil
+	}
+	if info := stream.CachedInfo(); info == nil || info.Config.AllowMsgSchedules {
+		return nil
+	}
+	return fmt.Errorf("stream %s: %w", cfg.Name, monoerrors.ErrMessageSchedulesNotSupported)
 }
 
 // ExplainStreamWriteError returns writeErr, the error of a rejected stream

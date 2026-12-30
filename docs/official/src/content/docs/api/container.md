@@ -411,7 +411,7 @@ It works for stream consumer services and event stream consumers. Cron services 
 
 #### Dead Letters
 
-Once a message has been delivered `MaxDeliver` times without an acknowledgement, the server never delivers it to that consumer again. The framework logs this at `Error` (`Message given up after MaxDeliver deliveries`, with stream, consumer, sequence and a running `total`), and likewise a message the handler terminated (`Message terminated`). With several instances, one of them logs it.
+Once a message has been delivered `MaxDeliver` times without an acknowledgement, the server never delivers it to that consumer again. The framework logs this at `Error` (`Message given up after MaxDeliver deliveries`, with stream, consumer, sequence and a running `total`), and likewise a message the handler terminated (`Message terminated`). A message that was deleted from the stream before its acknowledgement was recorded is logged at `Warn` (`A message was deleted from the stream`), see [`Deleted`](framework.md#streamconsumerstats). With several instances, one of them logs it.
 
 To keep such messages, set `DeadLetter` on a stream consumer service, an event stream consumer or a cron service (`CronServiceConfig.DeadLetter`):
 

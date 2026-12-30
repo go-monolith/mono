@@ -63,7 +63,7 @@ func (lm *lifecycleManager) StreamConsumerStats(ctx context.Context) []types.Str
 			Kind: r.Kind, Module: r.Module, Name: r.Name, Stream: r.Stream, Consumer: r.Consumer,
 			HandlerErrors: r.HandlerErrors.Load(), HandlerPanics: r.HandlerPanics.Load(),
 			Undecodable: r.Undecodable.Load(), FetchFailures: r.FetchFailures.Load(),
-			GivenUp: r.GivenUp.Load(), Terminated: r.Terminated.Load(), DeadLettered: r.DeadLettered.Load(),
+			GivenUp: r.GivenUp.Load(), Terminated: r.Terminated.Load(), Deleted: r.Deleted.Load(), DeadLettered: r.DeadLettered.Load(),
 		}
 		info, err := readConsumerInfo(ctx, es, esErr, r)
 		if err != nil {
@@ -205,7 +205,7 @@ func (lm *lifecycleManager) logStreamConsumerStats(ctx context.Context) {
 			"num_pending", s.NumPending, "num_ack_pending", s.NumAckPending, "num_redelivered", s.NumRedelivered,
 			"num_waiting", s.NumWaiting, "gone", s.Gone, "paused", s.Paused,
 			"handler_errors", s.HandlerErrors, "handler_panics", s.HandlerPanics, "undecodable", s.Undecodable,
-			"fetch_failures", s.FetchFailures, "given_up", s.GivenUp, "terminated", s.Terminated, "dead_lettered", s.DeadLettered,
+			"fetch_failures", s.FetchFailures, "given_up", s.GivenUp, "terminated", s.Terminated, "deleted", s.Deleted, "dead_lettered", s.DeadLettered,
 		}
 		if s.Error != "" {
 			fields = append(fields, "error", s.Error)

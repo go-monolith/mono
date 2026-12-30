@@ -58,6 +58,16 @@ var (
 	// retry, and with several instances the retry usually lands on another one.
 	ErrServiceOverloaded = errors.New("service overloaded")
 
+	// ErrMessageSchedulesNotSupported is returned by Start when a cron service
+	// or a stream consumer service with DelayedPublish is registered and the
+	// (external) NATS server is older than 2.12, which has no message
+	// schedules. Such a server ignores the setting, so the job would never run
+	// and the message never arrive. Version 2.12 has them for
+	// delayed messages only: it rejects the schedule of a cron service, and
+	// Start fails with the server's error.
+	ErrMessageSchedulesNotSupported = errors.New("the NATS server does not support message schedules: " +
+		"cron services need nats-server 2.14 or later, delayed messages 2.12 or later")
+
 	// ErrDelayedPublishNotEnabled is returned by a publish with a delay
 	// (helper.WithDelay, helper.WithDeliverAt), or the cancellation of one,
 	// when the service was not registered for it.
