@@ -88,6 +88,19 @@ const (
 
 	// TerminatedMessage is logged, at Error, when a message was terminated.
 	TerminatedMessage = "Message terminated: it is not delivered to this consumer again"
+
+	// DeletedMessage is logged, at Warn, when the server terminated a message
+	// that it no longer found in the stream (deletedTermReason, limitsTermReason).
+	DeletedMessage = "A message was deleted from the stream before this consumer's acknowledgement was recorded. " +
+		"After a restart of a NATS server it was usually handled and acknowledged; " +
+		"otherwise a purge or a stream limit deleted it, and it may not have been handled"
+
+	// The reasons nats-server gives in the terminated advisory of such a
+	// message. After a leader change, the new leader of a consumer can still
+	// wait for the acknowledgement of a message that was acknowledged, and so
+	// deleted from a work-queue stream.
+	deletedTermReason = "Unacknowledged message was deleted"
+	limitsTermReason  = "Message deleted by stream limits"
 )
 
 // errOriginalInUse is returned while another consumer of an interest stream
@@ -127,6 +140,7 @@ type ConsumerRecord struct {
 	FetchFailures atomic.Int64
 	GivenUp       atomic.Int64 // advisories: MaxDeliver reached
 	Terminated    atomic.Int64 // advisories: message terminated
+	Deleted       atomic.Int64 // advisories: terminated because it was deleted
 	DeadLettered  atomic.Int64 // dead letters stored
 }
 
@@ -292,12 +306,16 @@ func (lm *lifecycleManager) watchConsumer(record *ConsumerRecord, deadLetters *D
 }
 
 func (lm *lifecycleManager) reportAdvisory(record *ConsumerRecord, msg *types.Msg, message string, count *atomic.Int64) {
-	total := count.Add(1)
 	var advisory ConsumerAdvisory
 	if err := json.Unmarshal(msg.Data, &advisory); err != nil {
-		lm.logger.Error(message, record.fields("total", total, "advisory_error", err)...)
+		lm.logger.Error(message, record.fields("total", count.Add(1), "advisory_error", err)...)
 		return
 	}
+	log := lm.logger.Error
+	if advisory.Reason == deletedTermReason || advisory.Reason == limitsTermReason {
+		message, count, log = DeletedMessage, &record.Deleted, lm.logger.Warn
+	}
+	total := count.Add(1)
 	fields := record.fields("stream_seq", advisory.StreamSeq, "deliveries", advisory.Deliveries, "total", total)
 	if advisory.Reason != "" {
 		fields = append(fields, "reason", advisory.Reason)
@@ -305,7 +323,7 @@ func (lm *lifecycleManager) reportAdvisory(record *ConsumerRecord, msg *types.Ms
 	if subject := record.DeadLetterSubject(); subject != "" {
 		fields = append(fields, "dead_letter_subject", subject)
 	}
-	lm.logger.Error(message, fields...)
+	log(message, fields...)
 }
 
 // DeadLetterConsumers are the durables that a consumer with a DeadLetterConfig

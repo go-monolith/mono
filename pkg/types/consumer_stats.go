@@ -69,6 +69,12 @@ type StreamConsumerStats struct {
 	// one that happens while no instance runs is not counted.
 	GivenUp    int64 `json:"given_up"`
 	Terminated int64 `json:"terminated"`
+	// Deleted is the number of messages that the server found deleted from
+	// the stream while they were waiting for an acknowledgement. After a
+	// server of a cluster restarted this is mostly a message that was handled
+	// and acknowledged; otherwise a purge or a stream limit deleted it. Such a
+	// message is not counted in Terminated. Counted like GivenUp.
+	Deleted int64 `json:"deleted"`
 	// DeadLettered is the number of dead letters stored (see
 	// DeadLetterConfig).
 	DeadLettered int64 `json:"dead_lettered"`
