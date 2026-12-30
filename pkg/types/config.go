@@ -86,6 +86,15 @@ type MonoFrameworkConfig struct {
 	// When false (default), the operation goes through and is recorded in the
 	// module's ModuleBoundaryReport and warned once.
 	StrictModuleBoundaries bool
+
+	// ModuleSelection chooses, at runtime, which registered modules this
+	// process runs.
+	// The zero value runs all of them. See WithModuleSelection.
+	ModuleSelection ModuleSelection
+
+	// DeploymentNATS, when set, makes the process a client of this server and
+	// drops the options of the embedded one. See WithDeploymentFromEnv.
+	DeploymentNATS *ExternalNATSConfig
 }
 
 // DefaultShutdownDrainTimeout is the default ShutdownDrainTimeout, the same as

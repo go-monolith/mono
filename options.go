@@ -4,7 +4,10 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"os"
 	"regexp"
+	"slices"
+	"strings"
 	"time"
 
 	natsmgr "github.com/go-monolith/mono/internal/nats"
@@ -1211,4 +1214,90 @@ func WithStrictModuleBoundaries() MonoFrameworkOption {
 		cfg.StrictModuleBoundaries = true
 		return nil
 	}
+}
+
+// WithModuleSelection sets the module selection of this process: which of the
+// registered modules it runs (see types.ModuleSelection). The choice is made at
+// runtime, when the application starts, not when it is built, so one binary
+// serves every selection. Register every module as usual; the ones left out are
+// run by another process of the same application on the same NATS.
+func WithModuleSelection(sel types.ModuleSelection) MonoFrameworkOption {
+	return func(cfg *types.MonoFrameworkConfig) error {
+		if len(sel.Only) > 0 && len(sel.Except) > 0 {
+			return errors.WrapInvalidConfiguration(0, "WithModuleSelection", sel, "Only and Except cannot be combined")
+		}
+		cfg.ModuleSelection = types.ModuleSelection{Only: slices.Clone(sel.Only), Except: slices.Clone(sel.Except)}
+		return nil
+	}
+}
+
+// WithDeploymentFromEnv reads the module selection of this process, and the NATS
+// it connects to, from environment variables when the application is created.
+// One binary with one main.go can so be deployed whole or as separately scaled
+// groups of modules:
+//
+//	MONO_MODULES         modules to run, comma separated (all others idle)
+//	MONO_MODULES_EXCEPT  modules not to run (all others active)
+//	MONO_NATS_URL        connect to this NATS instead of embedding a server;
+//	                     the options of the embedded server are then ignored
+//	MONO_NATS_CREDS, MONO_NATS_USER, MONO_NATS_PASSWORD, MONO_NATS_CA,
+//	MONO_NATS_CERT, MONO_NATS_KEY   credentials and TLS files for it
+//
+// The credentials and TLS files are read only together with MONO_NATS_URL. An
+// unset or empty variable changes nothing, so with none of them set the
+// application runs every module, as without this option.
+func WithDeploymentFromEnv() MonoFrameworkOption {
+	return func(cfg *types.MonoFrameworkConfig) error {
+		only, err := envList("MONO_MODULES")
+		if err != nil {
+			return err
+		}
+		except, err := envList("MONO_MODULES_EXCEPT")
+		if err != nil {
+			return err
+		}
+		urls, err := envList("MONO_NATS_URL")
+		if err != nil {
+			return err
+		}
+		if sel := (types.ModuleSelection{Only: only, Except: except}); sel.Enabled() {
+			if err := WithModuleSelection(sel)(cfg); err != nil {
+				return err
+			}
+		}
+		if len(urls) == 0 {
+			return nil
+		}
+		ext := types.ExternalNATSConfig{
+			URLs:      urls,
+			CredsFile: os.Getenv("MONO_NATS_CREDS"),
+			Username:  os.Getenv("MONO_NATS_USER"),
+			Password:  os.Getenv("MONO_NATS_PASSWORD"),
+			CAFile:    os.Getenv("MONO_NATS_CA"),
+			CertFile:  os.Getenv("MONO_NATS_CERT"),
+			KeyFile:   os.Getenv("MONO_NATS_KEY"),
+		}
+		if err := ext.Validate(); err != nil {
+			return errors.WrapInvalidConfiguration(0, "MONO_NATS_URL", "<redacted>", err.Error())
+		}
+		cfg.DeploymentNATS = ext.Clone()
+		return nil
+	}
+}
+
+// envList returns the comma-separated items of an environment variable, without
+// surrounding spaces and empty items. A value with separators only is an error,
+// since taking it for an unset one would run every module.
+func envList(name string) ([]string, error) {
+	value := os.Getenv(name)
+	var items []string
+	for _, item := range strings.Split(value, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			items = append(items, item)
+		}
+	}
+	if len(items) == 0 && strings.TrimSpace(value) != "" {
+		return nil, errors.WrapInvalidConfiguration(0, name, value, "the list is empty")
+	}
+	return items, nil
 }

@@ -1,0 +1,448 @@
+//go:build integration
+// +build integration
+
+package integration_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/go-monolith/mono"
+	"github.com/go-monolith/mono/middleware/requestid"
+	monoerrors "github.com/go-monolith/mono/pkg/errors"
+	"github.com/go-monolith/mono/pkg/helper"
+	"github.com/go-monolith/mono/pkg/types"
+)
+
+// selectionEvent is the payload of the events of the module selection tests.
+type selectionEvent struct{ ID int }
+
+var (
+	selectionOrderPlaced  = helper.EventDefinition[selectionEvent]("orders", "OrderPlaced", "v1")
+	selectionItemReturned = helper.EventDefinition[selectionEvent]("orders", "ItemReturned", "v1")
+)
+
+// selectionModule is a module of an application that is run whole or split by
+// a module selection.
+type selectionModule struct {
+	testModule
+	deps     map[string]mono.ServiceContainer
+	consumes func(mono.EventRegistry) error
+	emits    []types.BaseEventDefinition
+}
+
+func newSelectionModule(name string, deps ...string) *selectionModule {
+	return &selectionModule{testModule: testModule{name: name, dependencies: deps}, deps: map[string]mono.ServiceContainer{}}
+}
+
+func (m *selectionModule) SetDependencyServiceContainer(name string, c mono.ServiceContainer) {
+	m.deps[name] = c
+}
+
+func (m *selectionModule) RegisterEventConsumers(r mono.EventRegistry) error {
+	if m.consumes == nil {
+		return nil
+	}
+	return m.consumes(r)
+}
+
+func (m *selectionModule) EmitEvents() []types.BaseEventDefinition { return m.emits }
+
+// selectionShop is one process of the test application: all its modules, as
+// its main.go registers them in every process.
+//
+//	orders --request-reply--> image --request-reply--> users
+//	image  --channel service--> thumbs
+//	orders --OrderPlaced (stream)--> image
+//	orders --queue group--> image, and a cron service in image
+//
+// The request ID middleware and the echo plugin run in every process.
+type selectionShop struct {
+	app                          mono.MonoApplication
+	users, thumbs, image, orders *selectionModule
+	plugin                       *echoServicePlugin
+	events, jobs, ticks          atomic.Int64
+	userRequestID, requestID     atomic.Value // the request ID seen by users and by image
+}
+
+func newSelectionShop(t *testing.T, opts ...mono.MonoFrameworkOption) *selectionShop {
+	t.Helper()
+	s := &selectionShop{
+		users: newSelectionModule("users"), thumbs: newSelectionModule("thumbs"),
+		image: newSelectionModule("image", "users", "thumbs"), orders: newSelectionModule("orders", "image"),
+	}
+	s.users.registerServicesFunc = func(c mono.ServiceContainer) error {
+		return c.RegisterRequestReplyService("name", func(ctx context.Context, req *mono.Msg) ([]byte, error) {
+			s.userRequestID.Store(requestid.GetRequestID(ctx))
+			return append([]byte("user "), req.Data...), nil
+		})
+	}
+	in, out := make(chan *mono.Msg, 1), make(chan *mono.Msg, 1)
+	s.thumbs.registerServicesFunc = func(c mono.ServiceContainer) error {
+		return c.RegisterChannelService("render", in, out)
+	}
+	s.thumbs.startFunc = func(context.Context) error {
+		go func() {
+			for msg := range in {
+				msg.Data = append([]byte("thumb of "), msg.Data...)
+				out <- msg
+			}
+		}()
+		return nil
+	}
+	s.image.registerServicesFunc = func(c mono.ServiceContainer) error {
+		return errors.Join(
+			c.RegisterRequestReplyService("resize", s.resize),
+			c.RegisterQueueGroupService("warm", mono.QGHP{QueueGroup: "warmers", Handler: func(context.Context, *mono.Msg) error {
+				s.jobs.Add(1)
+				return nil
+			}}),
+			c.RegisterCronService("clean", mono.CronServiceConfig{Schedule: "@every 1s"}, func(context.Context, *mono.Msg) error {
+				s.ticks.Add(1)
+				return nil
+			}),
+		)
+	}
+	s.image.consumes = func(r mono.EventRegistry) error {
+		return helper.RegisterTypedEventStreamConsumer(r, selectionOrderPlaced, mono.StreamConsumerConfig{
+			Stream: mono.StreamConfig{Name: "SELECTION_ORDERS"},
+			Fetch:  mono.FetchConfig{BatchSize: 10, Timeout: time.Second},
+		}, func(_ context.Context, _ []selectionEvent, msgs []*mono.Msg) error {
+			for _, msg := range msgs {
+				s.events.Add(1)
+				if err := msg.Ack(); err != nil {
+					return err
+				}
+			}
+			return nil
+		}, s.image)
+	}
+	s.orders.emits = []types.BaseEventDefinition{selectionOrderPlaced.ToBase()}
+
+	app, err := mono.NewMonoApplication(opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.app = app
+	s.plugin = &echoServicePlugin{jobs: make(chan string, 1)}
+	if err := app.RegisterPlugin(s.plugin, "echo"); err != nil {
+		t.Fatal(err)
+	}
+	requestIDs, err := requestid.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []mono.Module{requestIDs, s.orders, s.image, s.thumbs, s.users} {
+		if err := app.Register(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return s
+}
+
+// resize is the service of image: it asks users over NATS and thumbs over its
+// channel service.
+func (s *selectionShop) resize(ctx context.Context, req *mono.Msg) ([]byte, error) {
+	s.requestID.Store(requestid.GetRequestID(ctx))
+	name, err := s.image.deps["users"].GetRequestReplyService("name")
+	if err != nil {
+		return nil, err
+	}
+	user, err := name.Call(ctx, req.Data)
+	if err != nil {
+		return nil, err
+	}
+	in, out, err := s.image.deps["thumbs"].GetChannelService("render", "image")
+	if err != nil {
+		return nil, err
+	}
+	in <- &mono.Msg{Data: user.Data}
+	select {
+	case thumb := <-out:
+		return thumb.Data, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// started returns the names of the modules whose Start ran.
+func (s *selectionShop) started() string {
+	var names []string
+	for _, m := range []*selectionModule{s.users, s.thumbs, s.image, s.orders} {
+		if m.wasStarted() {
+			names = append(names, m.name)
+		}
+	}
+	return strings.Join(names, ",")
+}
+
+// TestIntegration_ModuleSelection_TwoAppsOnOneNATS splits one application over
+// two processes on the NATS server of the first: calls, a queue group, a stream
+// event and a cron service work across them, and each module runs once.
+func TestIntegration_ModuleSelection_TwoAppsOnOneNATS(t *testing.T) {
+	port := freePort(t)
+	var coreLogs, workerLogs syncBuffer
+	core := newSelectionShop(t,
+		mono.WithNATSPort(port), mono.WithJetStreamStorageDir(t.TempDir()), mono.WithLogOutput(&coreLogs),
+		mono.WithModuleSelection(types.ModuleSelection{Except: []string{"image", "thumbs"}}))
+	startWorkerPoolApp(t, core.app)
+
+	// The worker keeps the options of the same main.go and differs in its
+	// environment only.
+	t.Setenv("MONO_MODULES", "image,thumbs")
+	t.Setenv("MONO_NATS_URL", fmt.Sprintf("nats://127.0.0.1:%d", port))
+	worker := newSelectionShop(t,
+		mono.WithNATSPort(port), mono.WithJetStreamStorageDir(t.TempDir()), mono.WithLogOutput(&workerLogs),
+		mono.WithDeploymentFromEnv())
+	startWorkerPoolApp(t, worker.app)
+
+	if got := core.started(); got != "users,orders" {
+		t.Errorf("core started %s, want users,orders", got)
+	}
+	if got := worker.started(); got != "thumbs,image" {
+		t.Errorf("worker started %s, want thumbs,image", got)
+	}
+	for name, idle := range map[string]bool{"users": false, "orders": false, "image": true, "thumbs": true} {
+		if got := core.app.Health(t.Context()).Modules[name].Idle; got != idle {
+			t.Errorf("core: %s idle = %v, want %v", name, got, idle)
+		}
+		if got := worker.app.Health(t.Context()).Modules[name].Idle; got == idle {
+			t.Errorf("worker: %s idle = %v, want %v", name, got, !idle)
+		}
+	}
+
+	// orders (core) -> image (worker) -> users (core), and thumbs (worker).
+	resize, err := core.orders.deps["image"].GetRequestReplyService("resize")
+	if err != nil {
+		t.Fatal(err)
+	}
+	warm, err := core.orders.deps["image"].GetQueueGroupService("warm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	const n = 20
+	for i := range n {
+		reply, err := resize.Call(ctx, []byte("7"))
+		if err != nil || string(reply.Data) != "thumb of user 7" {
+			t.Fatalf("call %d = %v, %v", i, reply, err)
+		}
+		if err := warm.Send(ctx, []byte("job")); err != nil {
+			t.Fatalf("send %d: %v", i, err)
+		}
+		if err := selectionOrderPlaced.Publish(core.orders.eventBus, selectionEvent{ID: i}, nil); err != nil {
+			t.Fatalf("publish %d: %v", i, err)
+		}
+	}
+	// The middleware runs in both processes: the ID that image got travels on
+	// with its call to users. So does the plugin.
+	if got, want := core.userRequestID.Load(), worker.requestID.Load(); want == "" || got != want {
+		t.Errorf("request ID in users = %q, want the one of image, %q", got, want)
+	}
+	for name, shop := range map[string]*selectionShop{"core": core, "worker": worker} {
+		if reply, err := pluginEcho.Call(ctx, shop.plugin.Container(), pluginEchoReq{Msg: name}); err != nil || reply.Msg != "echo: "+name {
+			t.Errorf("plugin called from %s = %+v, %v", name, reply, err)
+		}
+	}
+	waitFor(t, 20*time.Second, func() bool {
+		return worker.events.Load() == n && worker.jobs.Load() == n && worker.ticks.Load() > 0
+	})
+	if e, j, c := core.events.Load(), core.jobs.Load(), core.ticks.Load(); e+j+c != 0 {
+		t.Errorf("the idle image of core handled %d events, %d jobs and %d cron ticks", e, j, c)
+	}
+	for name, logs := range map[string]*syncBuffer{"core": &coreLogs, "worker": &workerLogs} {
+		if got := logs.String(); strings.Contains(got, "level=ERROR") || strings.Contains(got, "level=WARN") {
+			t.Errorf("%s logged a warning or an error:\n%s", name, got)
+		}
+	}
+}
+
+// TestIntegration_ModuleSelection_ChannelServiceSplit: image uses the channel
+// service of thumbs, so neither starts without the other.
+func TestIntegration_ModuleSelection_ChannelServiceSplit(t *testing.T) {
+	tests := []struct {
+		name string
+		sel  types.ModuleSelection
+	}{
+		{"consumer alone", types.ModuleSelection{Only: []string{"image"}}},
+		{"provider alone", types.ModuleSelection{Only: []string{"thumbs"}}},
+		{"consumer left out", types.ModuleSelection{Except: []string{"image"}}},
+		{"provider left out", types.ModuleSelection{Except: []string{"thumbs"}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			shop := newSelectionShop(t,
+				mono.WithNATSPort(freePort(t)), mono.WithJetStreamStorageDir(t.TempDir()),
+				mono.WithCustomLogger(&noOpsLogger{}), mono.WithModuleSelection(tt.sel))
+			err := shop.app.Start(t.Context())
+			if !errors.Is(err, monoerrors.ErrChannelServiceSplit) || !strings.Contains(err.Error(), "thumbs/render") {
+				t.Errorf("Start = %v, want ErrChannelServiceSplit naming thumbs/render", err)
+			}
+			if got := shop.started(); got != "" {
+				t.Errorf("started %s, want nothing", got)
+			}
+			if err := shop.app.Stop(context.Background()); err != nil {
+				t.Errorf("Stop: %v", err)
+			}
+		})
+	}
+}
+
+// selectionConsumer is a module that consumes one event from a stream it shares
+// with another module, and tells its own messages from the other's.
+type selectionConsumer struct {
+	*selectionModule
+	own, foreign atomic.Int64
+}
+
+func newSelectionConsumer(name string, def types.EventDefinition[selectionEvent], maxMsgs int64) *selectionConsumer {
+	c := &selectionConsumer{selectionModule: newSelectionModule(name)}
+	c.consumes = func(r mono.EventRegistry) error {
+		return helper.RegisterTypedEventStreamConsumer(r, def, mono.StreamConsumerConfig{
+			Stream: mono.StreamConfig{Name: "SELECTION_SHARED", MaxMsgs: maxMsgs},
+			Fetch:  mono.FetchConfig{BatchSize: 10, Timeout: time.Second},
+		}, func(_ context.Context, _ []selectionEvent, msgs []*mono.Msg) error {
+			for _, msg := range msgs {
+				if msg.Subject == def.Subject {
+					c.own.Add(1)
+				} else {
+					c.foreign.Add(1)
+				}
+				if err := msg.Ack(); err != nil {
+					return err
+				}
+			}
+			return nil
+		}, c)
+	}
+	return c
+}
+
+// TestIntegration_ModuleSelection_SharedStream: two modules that share a stream
+// run in two processes. Each process knows both registrations, so the stream
+// keeps both subjects and the same settings whichever starts last, and each
+// module gets its own events only. Registering a module in one process alone
+// would leave the stream with the subject of the process started last.
+func TestIntegration_ModuleSelection_SharedStream(t *testing.T) {
+	port := freePort(t)
+	start := func(sel types.ModuleSelection, opts ...mono.MonoFrameworkOption) (mono.MonoApplication, *selectionConsumer, *selectionConsumer) {
+		t.Helper()
+		billing := newSelectionConsumer("billing", selectionOrderPlaced, 1000)
+		reports := newSelectionConsumer("reports", selectionItemReturned, 5000)
+		orders := newSelectionModule("orders")
+		orders.emits = []types.BaseEventDefinition{selectionOrderPlaced.ToBase(), selectionItemReturned.ToBase()}
+		app, err := mono.NewMonoApplication(append(opts, mono.WithModuleSelection(sel), mono.WithCustomLogger(&noOpsLogger{}))...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range []mono.Module{orders, billing, reports} {
+			if err := app.Register(m); err != nil {
+				t.Fatal(err)
+			}
+		}
+		startWorkerPoolApp(t, app)
+		return app, billing, reports
+	}
+	core, billing, idleReports := start(types.ModuleSelection{Except: []string{"reports"}},
+		mono.WithNATSPort(port), mono.WithJetStreamStorageDir(t.TempDir()))
+	js, err := core.EventBus("orders").EventStream()
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := func() string {
+		stream, err := js.Stream(t.Context(), "SELECTION_SHARED")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg := stream.CachedInfo().Config
+		out, err := json.Marshal([]any{cfg.Subjects, cfg.MaxMsgs})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(out)
+	}
+	before := config()
+	_, idleBilling, reports := start(types.ModuleSelection{Only: []string{"reports"}},
+		mono.WithNATSExternalServer(types.ExternalNATSConfig{URLs: []string{fmt.Sprintf("nats://127.0.0.1:%d", port)}}))
+	after := config()
+	if before != after || !strings.Contains(after, selectionOrderPlaced.Subject) || !strings.Contains(after, selectionItemReturned.Subject) {
+		t.Errorf("stream after the first process %s, after the second %s; want both subjects in both", before, after)
+	}
+
+	const n = 50
+	bus := core.EventBus("orders")
+	for i := range n {
+		if err := errors.Join(selectionOrderPlaced.Publish(bus, selectionEvent{ID: i}, nil), selectionItemReturned.Publish(bus, selectionEvent{ID: i}, nil)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitFor(t, 20*time.Second, func() bool { return billing.own.Load() == n && reports.own.Load() == n })
+	for name, c := range map[string]*selectionConsumer{"billing": billing, "reports": reports} {
+		if got := c.foreign.Load(); got != 0 {
+			t.Errorf("%s got %d events of the other module", name, got)
+		}
+	}
+	if got := idleReports.own.Load() + idleBilling.own.Load(); got != 0 {
+		t.Errorf("idle modules handled %d events", got)
+	}
+}
+
+// TestIntegration_ModuleSelection_ClientTLS: the main application requires a
+// client certificate, and the worker presents one from the environment.
+func TestIntegration_ModuleSelection_ClientTLS(t *testing.T) {
+	dir := t.TempDir()
+	clientCA := newRouteCA(t, dir, "client-ca")
+	listenerCert, listenerKey := clientCA.issue(t, dir, "listener")
+	clientCert, clientKey := clientCA.issue(t, dir, "client")
+	port := freePort(t)
+	core := newSelectionShop(t,
+		mono.WithNATSPort(port), mono.WithJetStreamStorageDir(t.TempDir()), mono.WithCustomLogger(&noOpsLogger{}),
+		mono.WithNATSClientTLS(types.ClientTLSConfig{CertFile: listenerCert, KeyFile: listenerKey, ClientCAFile: clientCA.file}),
+		mono.WithModuleSelection(types.ModuleSelection{Except: []string{"image", "thumbs"}}))
+	startWorkerPoolApp(t, core.app)
+
+	t.Setenv("MONO_MODULES", "image,thumbs")
+	t.Setenv("MONO_NATS_URL", fmt.Sprintf("tls://127.0.0.1:%d", port))
+	t.Setenv("MONO_NATS_CA", clientCA.file)
+	if app, err := mono.NewMonoApplication(mono.WithDeploymentFromEnv(), mono.WithCustomLogger(&noOpsLogger{}), mono.WithStartupReadyTimeout(2*time.Second)); err == nil {
+		t.Error("a worker without a client certificate connected")
+		if err := app.Stop(context.Background()); err != nil {
+			t.Errorf("Stop: %v", err)
+		}
+	}
+	t.Setenv("MONO_NATS_CERT", clientCert)
+	t.Setenv("MONO_NATS_KEY", clientKey)
+	worker := newSelectionShop(t, mono.WithDeploymentFromEnv(), mono.WithCustomLogger(&noOpsLogger{}))
+	startWorkerPoolApp(t, worker.app)
+
+	resize, err := core.orders.deps["image"].GetRequestReplyService("resize")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if reply, err := resize.Call(ctx, []byte("7")); err != nil || string(reply.Data) != "thumb of user 7" {
+		t.Fatalf("call = %v, %v", reply, err)
+	}
+}
+
+// TestIntegration_DeploymentFromEnv_Creds: an application takes its NATS server,
+// a .creds file and the CA from the environment.
+func TestIntegration_DeploymentFromEnv_Creds(t *testing.T) {
+	ext := startExternalNATS(t)
+	t.Setenv("MONO_NATS_URL", ext.tlsURL)
+	t.Setenv("MONO_NATS_CREDS", ext.creds)
+	t.Setenv("MONO_NATS_CA", ext.caFile)
+	app, err := mono.NewMonoApplication(mono.WithNATSPort(4222), mono.WithDeploymentFromEnv(), mono.WithCustomLogger(&noOpsLogger{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runSmoke(t, app)
+}

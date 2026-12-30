@@ -23,6 +23,7 @@ type serviceContainer struct {
 	middlewareChain            types.MiddlewareChainRunner // Middleware chain for service registration interception
 	routers                    sync.Map                    // *types.ServiceEntry of a channel service -> *RouterState (ChannelRouterRunning)
 	jetStream                  jetStreamAvailability       // Whether services that need JetStream can be registered
+	idle                       bool                        // The module does not run in this process (types.ModuleSelection)
 }
 
 // jetStreamAvailability records what the framework knows about JetStream on
@@ -93,6 +94,14 @@ func (c *serviceContainer) SetJetStreamEnabled(enabled bool) {
 	} else {
 		c.jetStream = jetStreamDisabled
 	}
+}
+
+// MarkIdle records that the bound module does not run in this process, so that
+// a lookup of its channel services fails: nobody reads them here.
+func (c *serviceContainer) MarkIdle() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.idle = true
 }
 
 // SetQueueGroupOptimisticWindow configures the optimistic publish window for queue group services.

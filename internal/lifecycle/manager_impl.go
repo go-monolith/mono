@@ -59,6 +59,7 @@ type lifecycleManager struct {
 	consumerRecords            []*ConsumerRecord             // every pull consumer with its counters
 	statsLogInterval           time.Duration                 // period of the Debug stats log (0 = off)
 	serviceDiscovery           *types.ServiceDiscoveryConfig // NATS services protocol responders (nil = off)
+	selection                  types.ModuleSelection         // the modules this process runs (zero: all)
 	strictBoundaries           bool                          // reject boundary violations instead of recording them
 	boundaries                 map[string]*boundary.Recorder // boundary observations by module, for ModuleBoundaries
 	moduleBuses                map[string]types.EventBus     // the scoped event bus handed to each module
@@ -819,6 +820,9 @@ func (lm *lifecycleManager) Start(ctx context.Context) (err error) {
 		return fmt.Errorf("cannot start while an earlier Stop is still running (%s): %w",
 			strings.Join(abandoned, ", "), monoerrors.ErrStopAbandoned)
 	}
+	if err := lm.checkSelection(); err != nil {
+		return err
+	}
 	// The rollback of this start, should it fail, has a stop budget of its own.
 	lm.ResetStopBudget()
 	lm.mu.Lock()
@@ -989,8 +993,17 @@ func (lm *lifecycleManager) Start(ctx context.Context) (err error) {
 		}
 	}
 
+	// Step 4 with a module selection: prepare every module, start the selected.
+	perModule := ordered
+	if lm.selection.Enabled() {
+		if err := lm.startSelected(ctx, ordered, &started); err != nil {
+			return lm.rollback(rollbackCtx(), started, err)
+		}
+		perModule = nil
+	}
+
 	// Step 4: Start each module in dependency order
-	for _, module := range ordered {
+	for _, module := range perModule {
 		// Skip middleware modules (already started)
 		if _, ok := module.(types.MiddlewareModule); ok {
 			continue
@@ -1012,7 +1025,7 @@ func (lm *lifecycleManager) Start(ctx context.Context) (err error) {
 	// Step 4.5: Start channel service routers, of the modules and of the
 	// plugins (whose containers are kept by alias)
 	for moduleName, container := range lm.containers {
-		if container != nil {
+		if container != nil && !lm.isIdle(moduleName) {
 			container.StartChannelRouters(routerCtx)
 			lm.logger.Debug("Started channel routers", "module", moduleName)
 		}
@@ -1155,10 +1168,25 @@ func (lm *lifecycleManager) startModule(ctx context.Context, module types.Module
 		}
 	}()
 
-	lm.logger.Info("Starting module", "module", moduleName)
+	if err := lm.prepareModule(module, false); err != nil {
+		return err
+	}
+	return lm.runModuleStart(ctx, module, start)
+}
 
-	if err := lm.checkJetStreamRequired(module); err != nil {
-		return monoerrors.WrapModuleStartFailed(moduleName, err)
+// prepareModule runs the initialization sequence of a module up to, and not
+// including, its Start. An idle module (see types.ModuleSelection) is prepared
+// the same way, so that its services can be called and its registrations are
+// part of the stream plan; its registrations are not shown to middleware,
+// since nothing is served here.
+func (lm *lifecycleManager) prepareModule(module types.Module, idle bool) error {
+	moduleName := module.Name()
+	if !idle {
+		lm.logger.Info("Starting module", "module", moduleName)
+
+		if err := lm.checkJetStreamRequired(module); err != nil {
+			return monoerrors.WrapModuleStartFailed(moduleName, err)
+		}
 	}
 
 	// Step 0: Create and bind ServiceContainer
@@ -1177,7 +1205,7 @@ func (lm *lifecycleManager) startModule(ctx context.Context, module types.Module
 	}
 
 	// Set middleware chain if available (for service registration interception)
-	if lm.middlewareChain != nil {
+	if lm.middlewareChain != nil && !idle {
 		moduleContainer.SetMiddlewareChain(lm.middlewareChain)
 	}
 
@@ -1256,16 +1284,30 @@ func (lm *lifecycleManager) startModule(ctx context.Context, module types.Module
 			return monoerrors.WrapModuleStartFailed(moduleName, err)
 		}
 	}
+	if idle && lm.middlewareChain != nil {
+		// Clients of the idle module's services still run the outgoing hooks.
+		moduleContainer.SetMiddlewareChain(lm.middlewareChain)
+	}
 
 	// Step 4: Register event consumers if EventConsumerModule
 	if lm.eventRegistry != nil {
 		if eventConsumer, ok := module.(types.EventConsumerModule); ok {
+			if idle && lm.middlewareChain != nil {
+				lm.eventRegistry.SetMiddlewareChain(nil)
+				defer lm.eventRegistry.SetMiddlewareChain(lm.middlewareChain)
+			}
 			if err := eventConsumer.RegisterEventConsumers(registry.NewScopedEventRegistry(lm.eventRegistry, rec)); err != nil {
 				return monoerrors.WrapModuleStartFailed(moduleName, err)
 			}
 		}
 	}
 
+	return nil
+}
+
+// runModuleStart calls Start of a prepared module.
+func (lm *lifecycleManager) runModuleStart(ctx context.Context, module types.Module, start time.Time) error {
+	moduleName := module.Name()
 	// Step 5: Start the module
 	if err := module.Start(ctx); err != nil {
 		return monoerrors.WrapModuleStartFailed(moduleName, err)
@@ -1344,6 +1386,15 @@ func (lm *lifecycleManager) setupNATSSubscriptions(ctx context.Context) error {
 
 	for _, moduleName := range moduleNames {
 		entries := entriesOf[moduleName]
+		if lm.isIdle(moduleName) {
+			// Known, so not orphaned, but set up by the process that runs it.
+			for _, entry := range entries {
+				if entry.Type == types.ServiceTypeCron {
+					registeredCronStreams[types.CronStreamName(entry.ModuleName, entry.Name)] = struct{}{}
+				}
+			}
+			continue
+		}
 
 		for _, entry := range entries {
 			switch entry.Type {
@@ -1601,6 +1652,9 @@ func (lm *lifecycleManager) setupNATSSubscriptions(ctx context.Context) error {
 	if lm.eventRegistry != nil {
 		consumers := lm.eventRegistry.Entries()
 		for _, consumer := range consumers {
+			if lm.isIdle(consumer.Module.Name()) {
+				continue
+			}
 			lm.logger.Debug("Setting up event subscription",
 				"consumer_module", consumer.Module.Name(),
 				"event_module", consumer.EventDef.ModuleName,
@@ -1667,6 +1721,9 @@ func (lm *lifecycleManager) setupNATSSubscriptions(ctx context.Context) error {
 				return fmt.Errorf("failed to plan event stream consumers: %w", err)
 			}
 			for i, entry := range streamConsumers {
+				if entry.Module != nil && lm.isIdle(entry.Module.Name()) {
+					continue
+				}
 				if err := lm.retryJetStream(ctx, "set up event stream consumer "+entry.EventDef.Name, func(ctx context.Context) error {
 					return lm.setupEventStreamConsumer(ctx, entry, durables[i])
 				}); err != nil {
@@ -1676,7 +1733,9 @@ func (lm *lifecycleManager) setupNATSSubscriptions(ctx context.Context) error {
 			}
 			// Every consumer is set up, so the legacy migration is finished on
 			// each of these streams; later boots only report leftovers.
-			lm.markLegacyMigrationDone(ctx, streamConsumers, durables)
+			// Not for a stream with an idle consumer, whose legacy position
+			// only the process that runs it can carry over.
+			lm.markLegacyMigrationDone(ctx, streamConsumers, lm.withoutIdleStreams(streamConsumers, durables))
 		}
 	}
 
@@ -1732,6 +1791,10 @@ func (lm *lifecycleManager) Stop(ctx context.Context) error {
 	for _, module := range ordered {
 		// Skip middleware modules (stopped last)
 		if _, ok := module.(types.MiddlewareModule); ok {
+			continue
+		}
+
+		if lm.isIdle(module.Name()) {
 			continue
 		}
 
@@ -2500,7 +2563,7 @@ func (lm *lifecycleManager) setupStreamConsumer(ctx context.Context, entry *type
 
 	// Create/Update Stream (idempotent)
 	// Use the embedded Stream config - subjects are already populated during registration
-	streamCfg := cfg.Stream
+	streamCfg := lm.sharedStreamConfig(cfg.Stream)
 	// Apply defaults for zero values if user didn't specify
 	if streamCfg.Retention == 0 {
 		streamCfg.Retention = types.LimitsPolicy
@@ -2918,7 +2981,7 @@ func (lm *lifecycleManager) setupEventStreamConsumer(ctx context.Context, entry 
 	// Writing the configuration replaces the stream's metadata, so a migrated
 	// stream gets its migration marker re-applied.
 	owner := eventStreamOwner(entry)
-	streamCfg := lm.plannedEventStreamConfig(cfg.Stream, durable.migrated, owner)
+	streamCfg := lm.plannedEventStreamConfig(lm.sharedStreamConfig(cfg.Stream), durable.migrated, owner)
 	// A rejection the configuration alone does not explain (a setting NATS
 	// cannot change, subjects another stream holds, consumer limits an
 	// existing consumer exceeds) is returned as an error that does.

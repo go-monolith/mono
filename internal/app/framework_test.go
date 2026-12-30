@@ -1326,3 +1326,47 @@ func TestFramework_Health_NATSConnectionNil(t *testing.T) {
 		t.Errorf("Expected 'NATS server unhealthy' message, got: %s", health.Message)
 	}
 }
+
+// TestFramework_Health_IdleModule: a module left out by the module selection is
+// reported as idle, and its own health check, which was never started, does not
+// count.
+func TestFramework_Health_IdleModule(t *testing.T) {
+	fw, err := NewFrameworkAppInstance(&mockLogger{},
+		Settings{ModuleSelection: types.ModuleSelection{Except: []string{"image"}}},
+		nats.WithDontListen(), nats.WithInProcessConn())
+	if err != nil {
+		t.Fatal(err)
+	}
+	image := &mockHealthCheckableModule{mockModule: mockModule{name: "image"}, healthStatus: types.HealthStatus{Healthy: false}}
+	users := &mockModule{name: "users"}
+	for _, m := range []types.Module{image, users} {
+		if err := fw.Register(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := fw.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := fw.Stop(context.Background()); err != nil {
+			t.Errorf("Stop: %v", err)
+		}
+		if image.wasStopped() || !users.wasStopped() {
+			t.Error("Stop must stop the active module only")
+		}
+	}()
+
+	health := fw.Health(t.Context())
+	if !health.Healthy {
+		t.Errorf("Healthy = false, want an idle module left out of it: %+v", health)
+	}
+	if got := health.Modules["image"]; !got.Idle || got.SupportsHealth {
+		t.Errorf("image = %+v, want idle without a health check", got)
+	}
+	if got := health.Modules["users"]; got.Idle {
+		t.Errorf("users = %+v, want active", got)
+	}
+	if image.wasStarted() {
+		t.Error("the idle module was started")
+	}
+}

@@ -48,6 +48,14 @@ func NewMonoApplication(opts ...MonoFrameworkOption) (MonoApplication, error) {
 			fmt.Sprintf("drain timeout must not exceed the shutdown timeout (%s)", cfg.ShutdownTimeout))
 	}
 
+	if cfg.DeploymentNATS != nil {
+		cfg.NATSOptions = clientOnlyOptions(cfg.NATSOptions, cfg.DeploymentNATS)
+	}
+	if cfg.ModuleSelection.Enabled() && cfg.NATSOptions.DontListen && cfg.NATSOptions.ClusterName == "" {
+		return nil, errors.WrapInvalidConfiguration(0, "WithModuleSelection", cfg.ModuleSelection,
+			"the modules left out can't be reached: the embedded NATS server does not listen (WithNATSDontListen)")
+	}
+
 	if err := validateExternalServerOptions(cfg.NATSOptions); err != nil {
 		return nil, err
 	}
@@ -84,12 +92,24 @@ func NewMonoApplication(opts ...MonoFrameworkOption) (MonoApplication, error) {
 		StatsLogInterval:           cfg.SubscriptionStatsLogInterval,
 		ServiceDiscovery:           cfg.ServiceDiscovery,
 		StrictModuleBoundaries:     cfg.StrictModuleBoundaries,
+		ModuleSelection:            cfg.ModuleSelection,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to create framework: %w", err)
 	}
 
 	return frameworkAppInstance, nil
+}
+
+// clientOnlyOptions returns the options of a client of ext: what applies to a
+// client connection, without the settings of the embedded server.
+func clientOnlyOptions(o types.NATSOptions, ext *types.ExternalNATSConfig) types.NATSOptions {
+	return types.NATSOptions{
+		StartupReadyTimeout: o.StartupReadyTimeout,
+		ClientName:          o.ClientName,
+		ClientOptions:       o.ClientOptions,
+		External:            ext,
+	}
 }
 
 // validateExternalServerOptions rejects the options of the embedded server

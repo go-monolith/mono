@@ -32,6 +32,11 @@ var (
 	// ErrMissingDependency is returned when a required dependency is not registered
 	ErrMissingDependency = errors.New("missing dependency")
 
+	// ErrChannelServiceSplit is returned by Start when a module selection
+	// separates modules that are connected by a channel service, which works
+	// only inside one process.
+	ErrChannelServiceSplit = errors.New("module selection: modules connected by a channel service must run in the same process")
+
 	// ErrServiceUnavailable is returned when a service is temporarily unavailable
 	ErrServiceUnavailable = errors.New("service unavailable")
 

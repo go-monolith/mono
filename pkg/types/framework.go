@@ -192,4 +192,8 @@ type ModuleHealth struct {
 	// SupportsHealth indicates if the module implements HealthCheckableModule.
 	// If false, the Healthy field is meaningless (always true) and Details will be nil.
 	SupportsHealth bool `json:"supports_health"`
+
+	// Idle is true for a registered module that this process does not run
+	// (see ModuleSelection). It is not checked and does not count.
+	Idle bool `json:"idle,omitempty"`
 }
