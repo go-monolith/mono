@@ -221,4 +221,5 @@ Every strategy here keeps the framework's guarantees: stream consumer and cron m
 
 - [Clustering and Kubernetes guide](../guides/clustering.md): requirements, configuration, the baseline Kubernetes setup
 - [Kubernetes cluster example](../../../../../../examples/k8s-cluster/README.md): the manifests and application used for these tests
+- [Module selection guide](../guides/module-selection.md): some modules in a separate, autoscaled Deployment of the same image
 - [Upgrading guide](../guides/upgrading.md): framework version changes

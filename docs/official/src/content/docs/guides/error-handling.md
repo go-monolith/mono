@@ -241,6 +241,7 @@ All in `monoerrors "github.com/go-monolith/mono/pkg/errors"`.
 | `ErrModuleNotFound`, `ErrModuleAlreadyRegistered` | Module lookup or registration |
 | `ErrServiceNotFound`, `ErrServiceAlreadyRegistered` | Service lookup or registration |
 | `ErrCircularDependency`, `ErrMissingDependency` | Dependency resolution |
+| `ErrChannelServiceSplit` | A [module selection](module-selection.md#channel-services-stay-together) separates modules connected by a channel service |
 | `ErrServiceUnavailable` | The handling instance is shutting down, or the service cannot be reached |
 | `ErrServiceOverloaded` | The worker pool and its queue are full |
 | `ErrHandlerPanic` | The handler panicked; the panic was recovered and logged |

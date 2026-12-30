@@ -181,7 +181,7 @@ func (container ServiceContainer) RegisterChannelService(name string, in chan *M
 ```
 
 :::caution
-**Single process only.** Channel services only work within the same process. For distributed communication, use Request-Reply or Queue Group services.
+**Single process only.** Channel services only work within the same process. For distributed communication, use Request-Reply or Queue Group services. With a [module selection](../guides/module-selection.md#channel-services-stay-together), `Start` fails with `ErrChannelServiceSplit` when it separates the modules a channel service connects.
 :::
 
 Registers a bidirectional Go channel service for in-process communication: the lowest-latency inter-module call (~microseconds).

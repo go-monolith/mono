@@ -89,6 +89,7 @@ export const sidebar = [
 			{ label: '🧪 Testing', slug: 'guides/testing' },
 			{ label: '🧱 Module Boundaries', slug: 'guides/module-boundaries' },
 			{ label: '🌐 Clustering and Kubernetes', slug: 'guides/clustering' },
+			{ label: '🎚️ Module Selection', slug: 'guides/module-selection' },
 			{ label: '⬆️ Upgrading from v0.1.x to v0.2.x', slug: 'guides/upgrading' },
 			{ label: '📃 Logging', slug: 'guides/logging' },
 			{ label: '💾 Storage Backends', slug: 'guides/storage-backends' },

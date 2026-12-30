@@ -98,6 +98,14 @@ Enable JetStream (by setting a storage directory with `mono.WithJetStreamStorage
 
 ---
 
+### Q: Can I run or scale only some modules of my application?
+
+**A:** Yes, with a module selection. Add `mono.WithDeploymentFromEnv()` to `main.go`, keep registering every module, and set `MONO_MODULES` (the modules to run) or `MONO_MODULES_EXCEPT` (the ones to leave out) for each deployment of the same binary. Calls and events between the processes travel over NATS, so the modules do not change. Modules that use each other's channel services must run in the same process, or the start fails.
+
+**Learn more:** [Module Selection - How-To Guide](../guides/module-selection.md)
+
+---
+
 ### Q: How do I implement health checks?
 
 **A:** Implement `HealthCheckableModule`: `Health(ctx context.Context) mono.HealthStatus`, returning `mono.HealthStatus{Healthy: ..., Message: ...}` (optionally with `Details`). Keep health checks fast and check critical dependencies only. `app.Health(ctx)` aggregates them: it is healthy only if the framework, NATS and all health-aware modules are healthy.

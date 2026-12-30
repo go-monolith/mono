@@ -24,7 +24,7 @@ Read it before you run more than one instance of an application that uses JetStr
 
 ## What a Cluster Changes
 
-Every instance runs the same modules, and its embedded NATS server connects to the other instances' servers through **routes**. Messages then flow across the whole cluster:
+Every instance runs the same modules (or a part of them, with a [module selection](module-selection.md)), and its embedded NATS server connects to the other instances' servers through **routes**. Messages then flow across the whole cluster:
 
 - Request-reply and queue group services subscribe in queue groups, so each request is handled by one instance, local or remote.
 - A stream consumer service's durable consumer (`<module>-<service>`) is shared by all instances, so each message is handled by one of them.
@@ -125,7 +125,7 @@ mono.WithNATSClusterTLS("/etc/nats-route-tls/tls.crt", "/etc/nats-route-tls/tls.
 
 ## Client TLS
 
-Clients outside the application, such as other services in the same Kubernetes cluster, connect to the client listener (port 4222). By default the listener is plaintext and is reachable only where `WithNATSHost` binds it. `WithNATSClientTLS` makes it require TLS with a certificate from files, and, with a client CA, a certificate from every client:
+Clients outside the process, such as other services in the same Kubernetes cluster or the workers of a [module selection](module-selection.md), connect to the client listener (port 4222). By default the listener is plaintext and is reachable only where `WithNATSHost` binds it. `WithNATSClientTLS` makes it require TLS with a certificate from files, and, with a client CA, a certificate from every client:
 
 ```go
 mono.WithNATSHost("0.0.0.0"),
@@ -330,6 +330,7 @@ The sleep counts toward `terminationGracePeriodSeconds`, so the grace period mus
 
 - [Framework API](../api/framework.md) - `WithNATSClustering`, `WithNATSServerName`, `WithNATSClusterAuth`, `WithJetStreamReadyTimeout`, `WithJetStreamDefaultReplicas`, health
 - [Service Container API](../api/container.md) - stream consumer and cron services
+- [Module Selection](module-selection.md) - run some modules in a separately scaled deployment that uses this cluster
 - [Upgrading from v0.1.x to v0.2.x](upgrading.md)
 - [Kubernetes cluster example](../../../../../../examples/k8s-cluster/README.md)
 - [Kubernetes Deployment Strategies](../extra/kubernetes-deployment.md) - rolling, canary and blue-green deployments, measured

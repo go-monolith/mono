@@ -190,7 +190,7 @@ Returns the aggregated health status of the framework and all modules. `Framewor
 | `State` | Current framework state |
 | `NATSHealthy` | NATS server health |
 | `JetStream` | JetStream state of this server (`*types.JetStreamHealth`, see below); nil when JetStream is not enabled or the framework is not running |
-| `Modules` | Map of individual module health statuses |
+| `Modules` | Map of individual module health statuses. `Idle` is true for a module this process does not run ([`WithModuleSelection`](#withmoduleselection)); it does not count for `Healthy` |
 | `Timestamp` | When the check was performed |
 | `Message` | Error message if unhealthy |
 
@@ -333,6 +333,8 @@ All framework configuration is done through functional options passed to `NewMon
 | [`WithQueueGroupOptimisticWindow`](#withqueuegroupoptimisticwindow) | Fire-and-forget queue group sends after a first ACK | `0` (disabled) |
 | [`WithServiceDiscovery`](#withservicediscovery) | NATS services protocol (`nats micro`) | disabled |
 | [`WithStrictModuleBoundaries`](#withstrictmoduleboundaries) | Boundary violations fail instead of being recorded | off |
+| [`WithModuleSelection`](#withmoduleselection) | Which registered modules this process runs | all of them |
+| [`WithDeploymentFromEnv`](#withdeploymentfromenv) | Read the module selection and the NATS server from environment variables | not read |
 | [`WithSubscriptionStatsLogInterval`](#withsubscriptionstatsloginterval) | Periodic Debug log of `SubscriptionStats` | `0` (disabled) |
 | [`WithDeadlineSkewAllowance`](#withdeadlineskewallowance) | Clock skew tolerated for caller deadlines | `250ms` |
 | [`WithDefaultServiceConcurrency`](#withdefaultserviceconcurrency) | Handlers running at once per request-reply service | `runtime.GOMAXPROCS(0) * 4` |
@@ -896,6 +898,7 @@ mono.NewMonoApplication(
 - **Subject permissions before nats-server 2.16.** That release changes the default format of acknowledgement subjects from `$JS.ACK.<stream>.<consumer>...` to `$JS.ACK.<domain>.<account hash>.<stream>.<consumer>...` (feature flag `js_ack_fc_v2`). If the application's user has permissions, or its account has imports or exports, on `$JS.ACK.<stream>.>` or `$JS.FC.<stream>.>`, update them before the server is upgraded to 2.16. `$JS.ACK.>` and `$JS.FC.>` need no change.
 - **Advisories.** The framework subscribes to `$JS.EVENT.ADVISORY.CONSUMER.MAX_DELIVERIES.<stream>.<consumer>` and `...MSG_TERMINATED.<stream>.<consumer>` of its own consumers. A user that may not gets a `NATS client error` line per subscription at start, and messages that are given up on are not logged; everything else works.
 - `Stop` drains and closes the connection; the external server keeps running.
+- **From the environment.** `MONO_NATS_URL` with [`WithDeploymentFromEnv`](#withdeploymentfromenv) does the same without a change in `main.go`, and ignores the options of the embedded server instead of rejecting them.
 
 ### JetStream Configuration
 
@@ -1249,6 +1252,68 @@ A violation is:
 - for a module implementing `ServiceConsumerModule`, looking up or sending to a dependency service missing from `ConsumeServices()`. Such a use fails when the call is made (a lookup in `SetDependencyServiceContainer` fails the module start), so complete every `ConsumeServices()` list before turning strict mode on.
 
 Without the option the call goes through, is warned once, and appears in [`ModuleBoundaries()`](#moduleboundaries). Turn it on once the report is clean, and in tests.
+
+#### WithModuleSelection
+
+```go
+func WithModuleSelection(sel types.ModuleSelection) MonoFrameworkOption
+```
+
+Chooses, at runtime, which of the registered modules this process runs. The others stay registered and are idle: their services can be called over NATS, but they are not started and handle no message. The [Module Selection guide](../guides/module-selection.md) explains when and how to use it.
+
+| Property | Value |
+|----------|-------|
+| Type | `types.ModuleSelection` |
+| Default | all modules |
+| Constraints | `Only` or `Except`, not both; not with [`WithNATSDontListen`](#withnatsdontlisten), unless the server is part of a cluster |
+
+**Example:**
+```go
+mono.WithModuleSelection(types.ModuleSelection{Only: []string{"image", "pdf"}})
+```
+
+| Field | Meaning |
+|-------|---------|
+| `Only` | The modules to run; all others are idle |
+| `Except` | The modules not to run; all others are active |
+
+`ModuleSelection` has no alias in the root package: import `github.com/go-monolith/mono/pkg/types`.
+
+- **`Start` fails** with `ErrInvalidConfiguration` when a name is not registered, no module is left to run, or `Except` names a middleware module, and with `ErrChannelServiceSplit` when the selection separates modules connected by a [channel service](../guides/module-selection.md#channel-services-stay-together). No module's `Start` has run by then.
+- **Middleware modules and plugins** always run.
+- **Reports** of modules, such as [`ModuleBoundaries`](#moduleboundaries), cover the active modules.
+
+#### WithDeploymentFromEnv
+
+```go
+func WithDeploymentFromEnv() MonoFrameworkOption
+```
+
+Reads the [module selection](#withmoduleselection) of this process, and the NATS server it connects to, from environment variables when the application is created.
+
+| Property | Value |
+|----------|-------|
+| Type | none (flag) |
+| Default | the variables are not read |
+| Constraints | those of `WithModuleSelection` and [`WithNATSExternalServer`](#withnatsexternalserver) |
+
+**Example:**
+```go
+mono.WithDeploymentFromEnv()
+```
+
+| Variable | Meaning |
+|----------|---------|
+| `MONO_MODULES` | `Only`, separated by commas |
+| `MONO_MODULES_EXCEPT` | `Except`, separated by commas |
+| `MONO_NATS_URL` | `ExternalNATSConfig.URLs`, separated by commas: connect to this server and start no embedded one |
+| `MONO_NATS_CREDS` | `CredsFile` |
+| `MONO_NATS_USER`, `MONO_NATS_PASSWORD` | `Username`, `Password` |
+| `MONO_NATS_CA`, `MONO_NATS_CERT`, `MONO_NATS_KEY` | `CAFile`, `CertFile`, `KeyFile` |
+
+- An unset or empty variable changes nothing. A list with separators only, such as `,`, is an error.
+- A selection in the environment replaces one that an earlier `WithModuleSelection` set. Between the two options, the later one wins.
+- With `MONO_NATS_URL` the options of the embedded server are ignored, so one `main.go` serves the main application and its workers. The other `MONO_NATS_*` variables are read only together with it.
 
 #### WithSubscriptionStatsLogInterval
 
