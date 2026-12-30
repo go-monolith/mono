@@ -37,6 +37,9 @@ const (
 	// request sent while the cluster has no leader gets no answer and would
 	// wait out the budget instead of being retried once the leader is there.
 	jetStreamAttemptTimeout = 15 * time.Second
+	// writtenStreamTimeout bounds how long a stream that a setup step has just
+	// written may be reported as missing (see retryStreamSetup).
+	writtenStreamTimeout = 15 * time.Second
 	// jetStreamProbeTimeout bounds one readiness probe (a single request).
 	jetStreamProbeTimeout = 2 * time.Second
 )
@@ -192,6 +195,30 @@ func (lm *lifecycleManager) protectNonDurableConsumers(ctx context.Context) {
 // receives a context bounded by jetStreamAttemptTimeout and by the overall
 // timeout. what names the step in logs and errors.
 func (lm *lifecycleManager) retryJetStream(ctx context.Context, what string, step func(context.Context) error) error {
+	return lm.retryJetStreamIf(ctx, what, isTransientJetStreamError, step)
+}
+
+// retryStreamSetup is retryJetStream for a step that writes a stream and then
+// uses it. While a cluster forms, a lookup right after the write can be
+// answered with "stream not found". The step is then run again, which writes
+// the stream again, for at most writtenStreamTimeout after the first such
+// answer. Elsewhere a missing stream is no transient error.
+func (lm *lifecycleManager) retryStreamSetup(ctx context.Context, what string, step func(context.Context) error) error {
+	var missingSince time.Time
+	return lm.retryJetStreamIf(ctx, what, func(err error) bool {
+		if !errors.Is(err, jetstream.ErrStreamNotFound) {
+			return isTransientJetStreamError(err)
+		}
+		if missingSince.IsZero() {
+			missingSince = time.Now()
+		}
+		return time.Since(missingSince) < writtenStreamTimeout
+	}, step)
+}
+
+// retryJetStreamIf is retryJetStream with the errors to retry chosen by
+// retryable.
+func (lm *lifecycleManager) retryJetStreamIf(ctx context.Context, what string, retryable func(error) bool, step func(context.Context) error) error {
 	budget := lm.jetStreamReadyTimeout()
 	stepCtx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
@@ -210,7 +237,7 @@ func (lm *lifecycleManager) retryJetStream(ctx context.Context, what string, ste
 			}
 			return nil
 		}
-		if ctx.Err() != nil || !isTransientJetStreamError(err) {
+		if ctx.Err() != nil || !retryable(err) {
 			return err
 		}
 		if stepCtx.Err() != nil {

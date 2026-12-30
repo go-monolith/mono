@@ -252,7 +252,7 @@ Without JetStream, these fail `Start` at once with `ErrJetStreamNotEnabled`: reg
 ### JetStream Readiness in a Cluster
 
 - **Wait**: `Start` waits until JetStream answers before it starts plugins and modules, since a cluster has no JetStream until it has a quorum. Failing instead would restart the servers and tear down the routes the others wait for.
-- **Retry**: stream, consumer and schedule setup is retried while the error clears by itself (timeouts, no responders, no leader or peers yet). Other errors fail at once.
+- **Retry**: stream, consumer and schedule setup is retried while the error clears by itself (timeouts, no responders, no leader or peers yet). Other errors fail at once. The exception is "stream not found" right after a setup step wrote that stream, which a forming cluster can answer: the step is run again for up to 15s.
 - **Bounds**: `WithJetStreamReadyTimeout` (2 minutes) for the wait and for each step, 15s per attempt, and the `Start` context.
 - **Non-durable consumers** (`internal/jsprotect`): the server deletes one about 5s after it starts unless something pulls it. Right after server start, and again in `Start`, the framework raises that threshold to 1h for pull consumers still at the default, so setup has time to convert its own. Best effort: in a cluster, a consumer whose leader is elected more than 5s before quorum can still be lost.
 
