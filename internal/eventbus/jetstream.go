@@ -77,6 +77,12 @@ func (p *msgPubAck) Domain() string {
 
 // CreateOrUpdateStream creates or updates a stream with the given configuration.
 // This operation is idempotent - if the stream exists with compatible config, it returns it.
+//
+// It asks for a create first, and for an update only when that is rejected,
+// which includes a stream that exists with another configuration. nats.go does
+// it the other way round. In a cluster, nats-server (v2.15.4) leaves an update
+// of a stream that another client is just creating unanswered, and often the
+// create too, so processes that start together would wait for their timeout.
 func (j *NatsJetStream) CreateOrUpdateStream(ctx context.Context, cfg types.StreamConfig) (jetstream.Stream, error) {
 	// Convert internal config to JetStream config
 	jsCfg, err := toJetStreamStreamConfig(cfg)
@@ -84,7 +90,10 @@ func (j *NatsJetStream) CreateOrUpdateStream(ctx context.Context, cfg types.Stre
 		return nil, fmt.Errorf("failed to convert config for stream %s: %w", cfg.Name, err)
 	}
 
-	stream, err := j.js.CreateOrUpdateStream(ctx, jsCfg)
+	stream, err := j.js.CreateStream(ctx, jsCfg)
+	if err != nil && ctx.Err() == nil && !errors.Is(err, context.DeadlineExceeded) {
+		stream, err = j.js.CreateOrUpdateStream(ctx, jsCfg)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to create/update stream %s: %w", cfg.Name, err)
 	}

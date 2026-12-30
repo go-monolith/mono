@@ -2,6 +2,7 @@ package kvjetstream
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -188,6 +189,12 @@ func (m *PluginModule) createOrGetKVStore(ctx context.Context, cfg BucketConfig)
 		kvCfg.Replicas = 1
 	}
 
+	// A create first: in a cluster, an update of a bucket that another process
+	// is just creating can stay unanswered until the timeout.
+	bucket, err := m.js.CreateKeyValue(ctx, kvCfg)
+	if err == nil || ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
+		return bucket, err
+	}
 	return m.js.CreateOrUpdateKeyValue(ctx, kvCfg)
 }
 

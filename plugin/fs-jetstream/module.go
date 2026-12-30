@@ -2,6 +2,7 @@ package fsjetstream
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -186,6 +187,12 @@ func (m *PluginModule) createOrGetObjectStore(ctx context.Context, cfg BucketCon
 		osCfg.Replicas = 1
 	}
 
+	// A create first: in a cluster, an update of a bucket that another process
+	// is just creating can stay unanswered until the timeout.
+	bucket, err := m.js.CreateObjectStore(ctx, osCfg)
+	if err == nil || ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
+		return bucket, err
+	}
 	return m.js.CreateOrUpdateObjectStore(ctx, osCfg)
 }
 
