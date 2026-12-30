@@ -62,8 +62,8 @@ var (
 	// or a stream consumer service with DelayedPublish is registered and the
 	// (external) NATS server is older than 2.12, which has no message
 	// schedules. Such a server ignores the setting, so the job would never run
-	// and the message never arrive. Versions 2.12 and 2.13 have them for
-	// delayed messages only: they reject the schedule of a cron service, and
+	// and the message never arrive. Version 2.12 has them for
+	// delayed messages only: it rejects the schedule of a cron service, and
 	// Start fails with the server's error.
 	ErrMessageSchedulesNotSupported = errors.New("the NATS server does not support message schedules: " +
 		"cron services need nats-server 2.14 or later, delayed messages 2.12 or later")

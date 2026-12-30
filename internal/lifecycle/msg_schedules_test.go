@@ -3,6 +3,7 @@ package lifecycle
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/nats-io/nats.go/jetstream"
@@ -65,5 +66,23 @@ func TestStreamWrite_MsgSchedulesNotSupported(t *testing.T) {
 				t.Errorf("WriteStream: %v, want %v", err, tt.want)
 			}
 		})
+	}
+}
+
+// TestExplainScheduleRejection: nats-server 2.12 rejects the schedules of cron
+// services with code 10189; the error then names the version needed.
+func TestExplainScheduleRejection(t *testing.T) {
+	for _, tt := range []struct {
+		err       error
+		explained bool
+	}{
+		{apiErr(10189), true},
+		{apiErr(jetstream.JSErrCodeStreamNotFound), false},
+		{nil, false},
+	} {
+		got := explainScheduleRejection(tt.err)
+		if !errors.Is(got, tt.err) || (got != nil && strings.Contains(got.Error(), "2.14 or later")) != tt.explained {
+			t.Errorf("explainScheduleRejection(%v) = %v", tt.err, got)
+		}
 	}
 }

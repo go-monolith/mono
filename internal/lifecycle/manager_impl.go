@@ -2782,12 +2782,8 @@ func (lm *lifecycleManager) setupCronService(ctx context.Context, entry *types.S
 	// schedule (see EnsureCronSchedule): publishing it again restarts an
 	// interval.
 	published, err := EnsureCronSchedule(ctx, es, streamName, entry)
-	if hasJetStreamCode(err, schedulePatternInvalid) {
-		return fmt.Errorf("failed to set up cron schedule %q (nats-server 2.12 and 2.13 have message schedules but reject those of cron services, "+
-			"which need 2.14 or later: check the version of an external server): %w", entry.Name, err)
-	}
 	if err != nil {
-		return fmt.Errorf("failed to set up cron schedule %q: %w", entry.Name, err)
+		return fmt.Errorf("failed to set up cron schedule %q: %w", entry.Name, explainScheduleRejection(err))
 	}
 	if published {
 		lm.logger.Info("Cron schedule published",

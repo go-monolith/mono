@@ -90,17 +90,16 @@ const (
 	TerminatedMessage = "Message terminated: it is not delivered to this consumer again"
 
 	// DeletedMessage is logged, at Warn, when the server terminated a message
-	// that it no longer found in the stream (deletedTermReason, limitsTermReason).
+	// that it no longer found in the stream (deletedTermReason).
 	DeletedMessage = "A message was deleted from the stream before this consumer's acknowledgement was recorded. " +
 		"After a restart of a NATS server it was usually handled and acknowledged; " +
 		"otherwise a purge or a stream limit deleted it, and it may not have been handled"
 
-	// The reasons nats-server gives in the terminated advisory of such a
+	// The reason nats-server gives in the terminated advisory of such a
 	// message. After a leader change, the new leader of a consumer can still
 	// wait for the acknowledgement of a message that was acknowledged, and so
 	// deleted from a work-queue stream.
 	deletedTermReason = "Unacknowledged message was deleted"
-	limitsTermReason  = "Message deleted by stream limits"
 )
 
 // errOriginalInUse is returned while another consumer of an interest stream
@@ -312,7 +311,7 @@ func (lm *lifecycleManager) reportAdvisory(record *ConsumerRecord, msg *types.Ms
 		return
 	}
 	log := lm.logger.Error
-	if advisory.Reason == deletedTermReason || advisory.Reason == limitsTermReason {
+	if advisory.Reason == deletedTermReason {
 		message, count, log = DeletedMessage, &record.Deleted, lm.logger.Warn
 	}
 	total := count.Add(1)

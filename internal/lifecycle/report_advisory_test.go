@@ -19,7 +19,7 @@ func TestReportAdvisory(t *testing.T) {
 		{"by the handler", advisory(""), 1, 0},
 		{"by the handler with a reason", advisory(`,"reason":"bad order"`), 1, 0},
 		{"deleted while unacknowledged", advisory(`,"reason":"Unacknowledged message was deleted"`), 0, 1},
-		{"deleted by a stream limit", advisory(`,"reason":"Message deleted by stream limits"`), 0, 1},
+		{"deleted by a stream limit", advisory(`,"reason":"Message deleted by stream limits"`), 1, 0},
 		{"unreadable advisory", "{", 1, 0},
 	}
 	for _, tt := range tests {

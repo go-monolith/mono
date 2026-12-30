@@ -184,3 +184,14 @@ func WriteOneShotCronRecord(ctx context.Context, es types.EventStream, entry *ty
 	}
 	return nil
 }
+
+// explainScheduleRejection adds the server version to the error of a server
+// that rejects the pattern of a schedule. The schedule was validated at
+// registration, so the server is usually nats-server 2.12, which has message
+// schedules but only one-shot ones.
+func explainScheduleRejection(err error) error {
+	if !hasJetStreamCode(err, schedulePatternInvalid) {
+		return err
+	}
+	return fmt.Errorf("cron services need nats-server 2.14 or later, and 2.12 rejects their schedules: check the version of an external server: %w", err)
+}

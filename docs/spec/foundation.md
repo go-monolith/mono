@@ -226,7 +226,7 @@ nats.go runs one subscription's callbacks one at a time, so one slow handler wou
 
 ### Dead Letters
 
-A message delivered `MaxDeliver` times is not delivered again. The default is 3 for stream consumer and cron services; event stream consumers have no limit unless configured. The framework logs every given-up or terminated message at Error and counts it. A message the server terminated because it was no longer in the stream is logged at Warn and counted as `Deleted`: after a server of a cluster restarted, this is mostly a message that was handled and acknowledged. It is not hidden, since a purge or a stream limit gives the same reason. With a `DeadLetterConfig` a given-up message is also kept:
+A message delivered `MaxDeliver` times is not delivered again. The default is 3 for stream consumer and cron services; event stream consumers have no limit unless configured. The framework logs every given-up or terminated message at Error and counts it. A message the server terminated because it was no longer in the stream is logged at Warn and counted as `Deleted`: after a server of a cluster restarted, this is mostly a message that was handled and acknowledged. It is not hidden, since a purge or a stream limit can give the same reason. The reason `Message deleted by stream limits` stays an Error. With a `DeadLetterConfig` a given-up message is also kept:
 
 - **Copy**: the message is published to the dead-letter subject (default `mono.dead-letter.<stream>.<consumer>` in `MONO_DEAD_LETTERS`) with `Mono-Dead-Letter-*` headers, at least once, across restarts and instances. The server's advisories are kept in `MONO_DEAD_LETTER_ADVISORIES` for 7 days.
 - **Original**: deleted from a work-queue stream. Deleted from an interest stream once no other consumer has to handle or dead-letter it. Kept on a limits stream.
@@ -339,7 +339,7 @@ Durable names and subjects derive from registration names, so a rename or remova
 
 ### Cron Service Design
 
-Schedules live on the server (nats-server v2.14+, ADR-51), so one message fires per occurrence in a cluster, without tickers or leader election in the application. A server before 2.12 ignores the stream setting they need, so `Start` compares the written stream with the request and fails with `ErrMessageSchedulesNotSupported`, also for delayed messages. 2.12 and 2.13 reject the schedule itself.
+Schedules live on the server (nats-server v2.14+, ADR-51), so one message fires per occurrence in a cluster, without tickers or leader election in the application. A server before 2.12 ignores the stream setting they need, so `Start` compares the written stream with the request and fails with `ErrMessageSchedulesNotSupported`, also for delayed messages. 2.12 rejects the schedule itself.
 
 - **Subjects**: occurrences arrive on `services.<module>.<service>`. The sub-subjects `.schedule`, `.control` and `.one-shot` are reserved.
 - **Stream**: `MONO_CRON_<module>_<service>`, one per service, keeping up to 256 occurrences. `CronServiceConfig.Replicas` sets its replicas: with one, the schedule stops while its server is down.
@@ -425,7 +425,7 @@ Modules receive a **dependency view** instead of a provider's container, and a *
 
 - **`WithNATSServerName`**: required with clustered JetStream. It must be unique in the cluster and stable across restarts, because stored state belongs to it. A StatefulSet pod name is both; a Deployment pod name is not stable.
 - **`WithNATSClustering`**: with JetStream, at least one route is required. Every server may list the same routes, itself included. Credentials in route URLs must be percent-encoded.
-  - **One name for several servers** is logged at Warn: nats-server picks a random address of the name for each connection, so with route pooling the connections of one route can reach different servers and stay incomplete. Decided against resolving the name to one route per server, since addresses change and route TLS verifies the host, and against turning pooling off, since every server must use the same pool size.
+  - **One name for several servers** is logged at Warn: nats-server picks a random address of the name for each connection, so with route pooling the connections of one route can reach different servers and stay incomplete. A Service with one virtual address in front of the servers has the same problem and is not detected. Decided against resolving the name to one route per server, since addresses change and route TLS verifies the host, and against turning pooling off, since every server must use the same pool size.
 - **`WithNATSClusterAuth`**: sets route credentials and adds them to every route URL without its own.
 - **`WithNATSClusterTLS`**: mutual TLS between servers. Servers with and without it cannot connect to each other.
 - **`WithNATSClientTLS`**: TLS for clients from certificate files, with optional client certificates. The client CA must be separate from the route CA, or a client could join as a cluster peer. A client certificate authenticates but does not authorize.
