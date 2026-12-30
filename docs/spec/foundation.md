@@ -124,9 +124,12 @@ Services are therefore not reachable from a module's `Start`: subscriptions exis
 - **Channel service rule**: modules connected by a channel service are all active or all idle, or `Start` fails with `ErrChannelServiceSplit` before any module's `Start`. Two are connected when one declares the other in `Dependencies()` and the other registers a channel service. This is strict, since a module may look the service up only in its `Start`, which never runs for an idle one.
 - **Stream plan**: made from all registrations. Of the settings that are not merged, those of the last registration in the plan are written, so that every process writes the same.
 - **Middleware registration hooks** do not see the registrations of idle modules.
-- **NATS**: `MONO_NATS_URL` makes the process a client, usually of the main application's embedded servers, and drops the options of the embedded server. A process that scales should not embed a clustered server, since each change would alter the JetStream quorum.
+- **NATS**: a process that scales must not become a voting JetStream member, since it still counts for the quorum after it stopped. It is one of two:
+  - **Stateless** (`WithNATSStateless`, `MONO_NATS_STATELESS`), next to a cluster: the embedded server joins without JetStream, and requests go to the servers that store data. `Start` waits for them, since an answer missing before the first route is up reads like JetStream being disabled. Rejected without a cluster. The mesh grows with the square of the servers.
+  - **Client** (`MONO_NATS_URL`), for a single main application, a NATS server run separately, or very many workers. It drops the options of the embedded server.
+- **Warning**: a process with `ModuleSelection.Only` and neither of them logs what it does instead. No error, since a main application may list its modules.
 - **Health**: idle modules are reported with `Idle` and not counted.
-- **Limits**: no process checks that a module runs anywhere else. Stream settings that a middleware changes at registration are not applied to idle modules' registrations.
+- **Limits**: tested with processes on one machine only. No process checks that a module runs anywhere else. Stream settings that a middleware changes at registration are not applied to idle modules' registrations.
 
 ### Subject Naming Conventions
 
