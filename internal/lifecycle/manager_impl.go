@@ -2733,6 +2733,9 @@ func (lm *lifecycleManager) setupCronService(ctx context.Context, entry *types.S
 		if err = lm.streamPlan.ExplainSubjectsOverlap(ctx, es, streamCfg, owner, err); errors.Is(err, monoerrors.ErrStreamSubjectsOverlap) {
 			return fmt.Errorf("failed to create cron schedule stream %q: %w", streamName, err)
 		}
+		if errors.Is(err, monoerrors.ErrMessageSchedulesNotSupported) {
+			return fmt.Errorf("failed to create cron schedule stream: %w", err)
+		}
 		return fmt.Errorf("failed to create cron schedule stream %q (server may not support message schedules; requires nats-server v2.14+): %w", streamName, err)
 	}
 
@@ -2779,6 +2782,10 @@ func (lm *lifecycleManager) setupCronService(ctx context.Context, entry *types.S
 	// schedule (see EnsureCronSchedule): publishing it again restarts an
 	// interval.
 	published, err := EnsureCronSchedule(ctx, es, streamName, entry)
+	if hasJetStreamCode(err, schedulePatternInvalid) {
+		return fmt.Errorf("failed to set up cron schedule %q (nats-server 2.12 and 2.13 have message schedules but reject those of cron services, "+
+			"which need 2.14 or later: check the version of an external server): %w", entry.Name, err)
+	}
 	if err != nil {
 		return fmt.Errorf("failed to set up cron schedule %q: %w", entry.Name, err)
 	}

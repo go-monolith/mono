@@ -266,6 +266,10 @@ func (lm *lifecycleManager) retryJetStreamIf(ctx context.Context, what string, r
 	}
 }
 
+// schedulePatternInvalid is the JetStream API error code of a schedule the server
+// does not understand (JSMessageSchedulesPatternInvalidErr).
+const schedulePatternInvalid = 10189
+
 // transientJetStreamCodes are the JetStream API error codes that clear by
 // themselves while a cluster forms or a server catches up.
 var transientJetStreamCodes = map[jetstream.ErrorCode]bool{

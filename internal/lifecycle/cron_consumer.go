@@ -308,8 +308,11 @@ func isCronConsumerMissing(err error) bool {
 // every start. The error of the repeated write is returned, since the same
 // code is used for other rejections.
 func (lm *lifecycleManager) WriteCronStream(ctx context.Context, es types.EventStream, cfg types.StreamConfig) error {
-	_, err := es.CreateOrUpdateStream(ctx, cfg)
-	if err == nil || cfg.AllowMsgTTL || !IsStreamInvalidConfig(err) {
+	written, err := es.CreateOrUpdateStream(ctx, cfg)
+	if err == nil {
+		return checkMsgSchedules(cfg, written)
+	}
+	if cfg.AllowMsgTTL || !IsStreamInvalidConfig(err) {
 		return err
 	}
 	stream, lookupErr := es.Stream(ctx, cfg.Name)
@@ -324,7 +327,10 @@ func (lm *lifecycleManager) WriteCronStream(ctx context.Context, es types.EventS
 		return err
 	}
 	cfg.AllowMsgTTL = true
-	if _, err := es.CreateOrUpdateStream(ctx, cfg); err != nil {
+	if written, err = es.CreateOrUpdateStream(ctx, cfg); err != nil {
+		return err
+	}
+	if err := checkMsgSchedules(cfg, written); err != nil {
 		return err
 	}
 	lm.logger.Debug("Cron stream keeps per-message TTLs enabled; the server cannot switch them off again",
