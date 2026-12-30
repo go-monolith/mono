@@ -75,10 +75,11 @@ test-verbose:
 	@echo "Running unit tests with verbose output..."
 	@$(GO) test -v -race -count=1 $(shell $(GO) list ./... | grep -v /test)
 
-# Run integration tests only (test/ directory)
+# Run integration tests only (test/ directory). They take about 10 minutes,
+# which is the default limit of go test.
 test-integration:
 	@echo "Running integration tests..."
-	@$(GO) test $(TEST_FLAGS) -tags=integration ./test/...
+	@$(GO) test $(TEST_FLAGS) -timeout=20m -tags=integration ./test/...
 
 # Run all tests (unit + integration)
 test-all:
