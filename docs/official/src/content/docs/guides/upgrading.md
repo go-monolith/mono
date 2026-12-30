@@ -16,6 +16,8 @@ This page covers upgrading an application from any v0.1.x release to v0.2.x. Eac
 | Stream consumer services | [Durable stream consumers](#stream-consumer-services-use-durable-consumers) |
 | JetStream (single server or cluster) | [`Start` waits for JetStream](#start-waits-for-jetstream), [Non-durable consumers at start](#non-durable-consumers-are-protected-at-start) |
 | `WithNATSClustering` | [Clustering changes](#clustering-changes) |
+| Cron services or `DelayedPublish` with an external NATS server | [Old servers fail `Start`](#cron-services-and-delayed-messages-fail-start-on-an-old-server) |
+| Alerts or log queries on `Message terminated`, or on the `Terminated` counter | [Deleted messages](#deleted-messages-are-no-longer-logged-as-terminated) |
 | Alerts or log queries on `Fetch error` | [Fetch error logging](#fetch-error-logging) |
 | Code that stores `Publish` as a function value | [`Publish` takes options](#publish-takes-options) |
 | `ConsumeServices()`, `WithStrictModuleBoundaries()` or `monotest.CheckModule` (from v0.1.0 or v0.1.1) | [Module boundary changes](#module-boundary-changes-v012) |
@@ -52,6 +54,14 @@ Everything else upgrades without a code change.
 - **Upgrade from nats-server v2.14.7 or later.** mono v0.2.0 and later embed v2.14.10. Upgrade a cluster on mono v0.1.x to v0.2.33 first.
 - **Do not change replicas during the rollout.** A scale or move started while servers of both versions run stalls until every server runs v2.15. Raise `WithJetStreamDefaultReplicas`, `StreamConfig.Replicas` or `CronServiceConfig.Replicas` in a separate deploy after it. Creating and deleting streams and consumers is not affected.
 - **Roll back only to nats-server v2.14.7 or later**, and finish replica changes first: one started on v2.15 does not complete on v2.14. Remove `default_max_consumers` from the config file, which v2.14 does not know.
+
+### Cron services and delayed messages fail `Start` on an old server
+
+*After v0.2.33.* With an external NATS server before 2.12, a cron service or a stream consumer service with `DelayedPublish` fails `Start` with `ErrMessageSchedulesNotSupported`. Before, the application started, but the job never ran and the message never arrived. Upgrade the server to 2.14 or later (2.12 is enough for delayed messages).
+
+### Deleted messages are no longer logged as terminated
+
+*After v0.2.33.* A message that was deleted from the stream before its acknowledgement was recorded is logged at `Warn` (`A message was deleted from the stream before this consumer's acknowledgement was recorded`) and counted in the new field `Deleted` of [`StreamConsumerStats`](../api/framework.md#streamconsumerstats). It was logged at `Error` as `Message terminated` and counted in `Terminated`, mostly for messages that had been handled before a NATS server restarted.
 
 ### Stream consumer services use durable consumers
 

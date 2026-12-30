@@ -246,11 +246,12 @@ Returns one snapshot per stream consumer service, event stream consumer and cron
 |-------|--------|
 | Identity | `Kind` (`stream_consumer`, `event_stream_consumer`, `cron`), `Module`, `Name`, `Stream`, `Consumer` |
 | From the server, for all instances | `NumPending` (how far behind), `NumAckPending`, `NumRedelivered`, `NumWaiting`, `DeliveredStreamSeq`, `AckFloorStreamSeq`, `Paused`, `PauseRemaining`, `PinnedClientID` and `Active` (with [`DeliveryPinned`](container.md#one-active-instance): the active client, and whether it is this instance), `Gone` (the consumer or its stream does not exist) |
-| Counters of this instance since `Start` | `HandlerErrors`, `HandlerPanics`, `Undecodable`, `FetchFailures`, `GivenUp` (after `MaxDeliver`), `Terminated`, `DeadLettered` |
+| Counters of this instance since `Start` | `HandlerErrors`, `HandlerPanics`, `Undecodable`, `FetchFailures`, `GivenUp` (after `MaxDeliver`), `Terminated`, `Deleted`, `DeadLettered` |
 | `Error` | Why the server's part is missing; empty when it was read |
 
 - **One JetStream request per consumer.** Call it at the rate of a metrics scrape, not on a hot path. It returns within 5 seconds (2 per lookup), or when `ctx` ends if that is earlier; the counters are reported also for a consumer that could not be read.
-- **Aggregating instances:** sum the counters, but take the server's fields from any one instance. `GivenUp` and `Terminated` are counted by one instance per message.
+- **Aggregating instances:** sum the counters, but take the server's fields from any one instance. `GivenUp`, `Terminated` and `Deleted` are counted by one instance per message.
+- **`Deleted`** counts messages that were no longer in the stream while the server waited for their acknowledgement. After a NATS server of a cluster restarted, these were usually handled. Otherwise a purge or a stream limit (`MaxAge`, `MaxMsgs`, `MaxBytes`) deleted them.
 - **What to alert on:** a growing `NumPending`, `Gone`, and any increase of `GivenUp` (see [Dead Letters](container.md#dead-letters)). Not `NumRedelivered`: it includes given-up messages for as long as the stream stores them.
 
 #### StreamHealth
@@ -926,7 +927,7 @@ mono.NewMonoApplication(
 - **TLS** is used with `RequireTLS`, a `tls://` URL, `CAFile` or `CertFile`. The framework does not require TLS by itself: set `RequireTLS` in production. The startup log line `NATS client connected to external server` reports the server, its cluster and `tls`.
 - **Not combined with** the options of the embedded server: `WithNATSHost`, `WithNATSPort`, `WithNATSDontListen`, `WithNATSInProcessConn`, `WithNATSConfigFile`, `WithNATSLogging`, `WithNATSMaxPayload`, `WithNATSClustering`, `WithNATSStateless`, `WithNATSServerName`, `WithNATSClusterAuth`, `WithNATSClusterTLS`, `WithNATSSystemAccount`, `WithNATSClientTLS`, `WithNATSAutoTLS`, `WithJetStreamStorageDir`, `WithJetStreamDomain`, `WithJetStreamSyncInterval` and `WithJetStreamSyncAlways` make `NewMonoApplication` fail. `WithNATSClientName`, `WithNATSClientOptions` and `WithStartupReadyTimeout` apply.
 - **Subject permissions before nats-server 2.16.** That release changes the default format of acknowledgement subjects from `$JS.ACK.<stream>.<consumer>...` to `$JS.ACK.<domain>.<account hash>.<stream>.<consumer>...` (feature flag `js_ack_fc_v2`). If the application's user has permissions, or its account has imports or exports, on `$JS.ACK.<stream>.>` or `$JS.FC.<stream>.>`, update them before the server is upgraded to 2.16. `$JS.ACK.>` and `$JS.FC.>` need no change.
-- **Server version.** Cron services need nats-server 2.14 or later, delayed messages 2.12 or later. With 2.12 a cron service fails the start. A server before 2.12 accepts both, but never runs the job or delivers the message, without an error.
+- **Server version.** Cron services need nats-server 2.14 or later, delayed messages 2.12 or later. With an older server `Start` fails: before 2.12 with `ErrMessageSchedulesNotSupported` (package `pkg/errors`) for both, and with 2.12 or 2.13 for a cron service with the error `message schedules pattern is invalid`.
 - **Advisories.** The framework subscribes to `$JS.EVENT.ADVISORY.CONSUMER.MAX_DELIVERIES.<stream>.<consumer>` and `...MSG_TERMINATED.<stream>.<consumer>` of its own consumers. A user that may not gets a `NATS client error` line per subscription at start, and messages that are given up on are not logged; everything else works.
 - `Stop` drains and closes the connection; the external server keeps running.
 - **From the environment.** `MONO_NATS_URL` with [`WithDeploymentFromEnv`](#withdeploymentfromenv) does the same without a change in `main.go`, and ignores the options of the embedded server instead of rejecting them.

@@ -250,7 +250,7 @@ When you run NATS yourself, every process is a client of it. The main applicatio
 
 **1. Prepare the NATS server:**
 
-- **Version 2.14 or later** if you use [cron services](../core-concepts/services/cron.md), and 2.12 or later for [delayed messages](../api/container.md#delayed-messages). Older servers can accept both and never run or deliver them, without an error. We recommend the version that mono embeds, 2.15.
+- **Version 2.14 or later** if you use [cron services](../core-concepts/services/cron.md), and 2.12 or later for [delayed messages](../api/container.md#delayed-messages). With an older server, `Start` fails. We recommend the version that mono embeds, 2.15.
 - **JetStream enabled**, with a directory on a persistent disk, if you use streams, cron services, or the `kv-jetstream` or `fs-jetstream` plugin.
 - **Authentication and TLS**, since any client that reaches an open server can use every service and stream.
 
@@ -504,8 +504,8 @@ Always use a selection, and do not leave modules out by registering them in some
 | Warning `A stream does not store all subjects of this version yet` | The main application was updated before the workers | Update the workers |
 | Warning `Restored subjects of a stream that a process of another version had removed` | An old process started during the release | Nothing, it is repaired. Events before it were not stored |
 | A stream or cron job of a worker's module stops when one main application stops | The worker created the stream with one replica | Set `WithJetStreamDefaultReplicas(3)` in the workers too, and start them again |
-| Some requests fail while every process is healthy | One DNS name as the only route, or port 6222 is blocked between some servers | List every main application by name: see [Stateless workers](#stateless-workers-alternative) |
-| A cron job never runs or a delayed message never arrives, without an error | The external NATS server is older than 2.12. With 2.12, a cron service fails the start instead | Upgrade it to 2.14 or later |
+| Some requests fail while every process is healthy; warning `The name of a cluster route resolves to several addresses` | One DNS name as the only route, or port 6222 is blocked between some servers | List every main application by name: see [Stateless workers](#stateless-workers-alternative) |
+| `the NATS server does not support message schedules`, or `message schedules pattern is invalid` | The external NATS server is too old for cron services or delayed messages | Upgrade it to 2.14 or later |
 
 ## Limits
 

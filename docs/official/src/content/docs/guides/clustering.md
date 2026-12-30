@@ -46,6 +46,8 @@ Each server needs:
 
 **Routes.** Give every server the same list: all servers of the cluster, its own included. A server ignores the route to itself, so one list fits every instance. [Stateless servers](../api/framework.md#withnatsstateless) use the list too, but are not on it. A route has the form `nats://[user:password@]host:port`; percent-encode special characters in credentials.
 
+**Do not use one DNS name for all servers**, such as a bare headless Service (`nats://mono-cluster:6222`). A route has several connections, and nats-server picks a random address of the name for each, so some servers can end up without a full connection to each other. Requests then fail while every server looks healthy. The framework logs a warning (`The name of a cluster route resolves to several addresses`). List every server by its own name (`nats://mono-0.mono-cluster:6222`, ...), or set `cluster { pool_size: -1 }` in the file of [`WithNATSConfigFile`](../api/framework.md#withnatsconfigfile) on every server.
+
 Without a config file, `NewMonoApplication` returns an error when clustering and JetStream are configured without a server name or without a route. With a config file ([`WithNATSConfigFile`](../api/framework.md#withnatsconfigfile)), the checks run when the embedded server starts, still inside `NewMonoApplication`, on the merged configuration.
 
 ## Programmatic Configuration
