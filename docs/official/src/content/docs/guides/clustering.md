@@ -257,7 +257,7 @@ The [Kubernetes cluster example](../../../../../../examples/k8s-cluster/README.m
 Use a StatefulSet, not a Deployment: its pod names (`mono-cluster-0`, `mono-cluster-1`, ...) are unique and stable, so they serve as server names, and each pod keeps its own volume for the JetStream store.
 
 - **`podManagementPolicy: Parallel`.** With the default ordered start, `mono-cluster-1` is created only after `mono-cluster-0` is Ready. `mono-cluster-0` alone has no JetStream quorum, so its `Start` waits for JetStream and fails after the ready timeout whatever its probes check, and the cluster never forms. Parallel creates all pods at once, so their servers route to each other and elect leaders while every `Start` waits.
-- **An odd number of replicas**, 3 or more for JetStream that survives the loss of a server. Do not autoscale it: a server that joined still counts for the majority after it stopped. Scale modules with [stateless workers](module-selection.md#stateless-workers) instead.
+- **An odd number of replicas**, 3 or more for JetStream that survives the loss of a server. Do not autoscale it: a server that joined still counts for the majority after it stopped. Scale modules with [workers](module-selection.md) instead, which connect to the cluster as clients.
 - **Required `podAntiAffinity` on `kubernetes.io/hostname`**, so that one node failure takes down only one server.
 - **A PodDisruptionBudget** with `minAvailable: 2` (for 3 servers; `maxUnavailable: 1` is equivalent), so that a node drain never takes down a quorum.
 - **A volumeClaimTemplate** mounted at the JetStream storage directory.
@@ -320,7 +320,7 @@ The sleep counts toward `terminationGracePeriodSeconds`, so the grace period mus
 - [ ] Route TLS (`WithNATSClusterTLS`) unless the network between the servers is trusted
 - [ ] Client TLS (`WithNATSClientTLS`, with a client CA separate from the route CA) if clients outside the application connect, and a NetworkPolicy limiting who reaches port 4222
 - [ ] `WithJetStreamDefaultReplicas(3)` (and `Replicas` on streams and cron services that set their own)
-- [ ] An odd number of servers that store data, one per node, with a PodDisruptionBudget; more processes join with `WithNATSStateless`
+- [ ] An odd number of servers that store data, one per node, with a PodDisruptionBudget; more processes connect as [client workers](module-selection.md#client-workers)
 - [ ] A liveness probe that never depends on JetStream; readiness may include `JetStream.Available`
 - [ ] A system account user (`WithNATSSystemAccount`) if operators need `nats server report` or to remove servers for good
 - [ ] A `preStop` sleep, so a terminating pod keeps serving until it has left the Service endpoints

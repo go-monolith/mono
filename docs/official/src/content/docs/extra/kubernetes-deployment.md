@@ -114,7 +114,7 @@ The PodDisruptionBudget (`minAvailable: 2`) lets a drain evict one application p
 
 ## Autoscaling
 
-Do not autoscale the StatefulSet. A server that joins becomes a voting member of JetStream and still counts after it has stopped, so scaling down can leave the rest without a majority. Scale a Deployment of [stateless workers](../guides/module-selection.md#deploy-on-kubernetes) next to it, which have no vote.
+Do not autoscale the StatefulSet. A server that joins becomes a voting member of JetStream and still counts after it has stopped, so scaling down can leave the rest without a majority. Scale a Deployment of [client workers](../guides/module-selection.md#deploy-on-kubernetes) next to it, which do not join the cluster.
 
 ## Losing Pods
 
@@ -225,5 +225,5 @@ Every strategy here keeps the framework's guarantees: stream consumer and cron m
 
 - [Clustering and Kubernetes guide](../guides/clustering.md): requirements, configuration, the baseline Kubernetes setup
 - [Kubernetes cluster example](../../../../../../examples/k8s-cluster/README.md): the manifests and application used for these tests
-- [Module selection guide](../guides/module-selection.md): some modules in a separate, autoscaled Deployment of the same image, as stateless members of the cluster
+- [Module selection guide](../guides/module-selection.md): some modules in a separate, autoscaled Deployment of the same image, as clients of the cluster
 - [Upgrading guide](../guides/upgrading.md): framework version changes

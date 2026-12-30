@@ -1248,9 +1248,10 @@ func WithModuleSelection(sel types.ModuleSelection) MonoFrameworkOption {
 //
 // Every server of a cluster connects to every other one, so the number of
 // connections grows with the square of the number of servers, and a stateless
-// server needs the cluster port and the cluster's credentials. For very many
-// processes, or for a single storing application, which cannot form a cluster,
-// use a client instead (WithNATSExternalServer, MONO_NATS_URL).
+// server needs the cluster port and the cluster's credentials. For the workers
+// of a module selection a client is recommended instead (MONO_NATS_URL,
+// WithNATSExternalServer). A single storing application needs it, since it
+// cannot form a cluster.
 //
 // Example:
 //
