@@ -9,6 +9,7 @@ This section contains practical how-to guides for common development tasks with 
 - **[Testing](testing.md)** - Domain tests with fakes, `monotest` tests without NATS, and integration testing with embedded NATS
 - **[Module Boundaries](module-boundaries.md)** - Contract packages, ports and adapters, startup validation, the boundary report, strict mode, and the `monotest` conformance and import rule tests
 - **[Clustering and Kubernetes](clustering.md)** - Clustered JetStream: server names, routes, route authentication, replicas, readiness and health, and a Kubernetes StatefulSet setup
+- **[Module Selection](module-selection.md)** - Run only some modules in a process, chosen at runtime by environment variables, to scale them on their own with the same binary
 - **[Upgrading from v0.1.x to v0.2.x](upgrading.md)** - What changes, what may need action, and how to roll back
 - **[Logging](logging.md)** - Using the Logger interface, structured logging best practices, and log level selection
 - **[Storage Backends](storage-backends.md)** - Working with the unified storage interface, capability detection, and backend comparison

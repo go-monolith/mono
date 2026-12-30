@@ -86,6 +86,15 @@ type MonoFrameworkConfig struct {
 	// When false (default), the operation goes through and is recorded in the
 	// module's ModuleBoundaryReport and warned once.
 	StrictModuleBoundaries bool
+
+	// ModuleSelection chooses, at runtime, which registered modules this
+	// process runs.
+	// The zero value runs all of them. See WithModuleSelection.
+	ModuleSelection ModuleSelection
+
+	// DeploymentNATS, when set, makes the process a client of this server and
+	// drops the options of the embedded one. See WithDeploymentFromEnv.
+	DeploymentNATS *ExternalNATSConfig
 }
 
 // DefaultShutdownDrainTimeout is the default ShutdownDrainTimeout, the same as
@@ -149,6 +158,10 @@ type NATSOptions struct {
 	JetStreamEnabled bool   // Track if JetStream is requested
 	JetStreamDomain  string // JetStream domain for multi-tenancy
 	JetStreamDir     string // JetStream storage directory
+	// Stateless makes the embedded server join its cluster without JetStream
+	// storage and without a vote (WithNATSStateless); JetStreamEnabled and
+	// JetStreamDir are then ignored.
+	Stateless bool
 	// JetStreamSyncInterval and JetStreamSyncAlways set when JetStream data
 	// is synced to disk (WithJetStreamSyncInterval, WithJetStreamSyncAlways);
 	// at most one is set. Zero and false leave it to the config file or to

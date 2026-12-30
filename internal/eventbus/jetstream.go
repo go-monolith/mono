@@ -270,6 +270,22 @@ func (j *NatsJetStream) RaiseStreamReplicas(ctx context.Context, streamName stri
 	return true, nil
 }
 
+// SetStreamSubjects replaces the subjects of an existing stream and leaves the
+// rest of its configuration as the server holds it. Like StreamNames it is a
+// concrete method, detected through an optional interface.
+func (j *NatsJetStream) SetStreamSubjects(ctx context.Context, streamName string, subjects []string) error {
+	stream, err := j.js.Stream(ctx, streamName)
+	if err != nil {
+		return fmt.Errorf("failed to get stream %s: %w", streamName, err)
+	}
+	cfg := stream.CachedInfo().Config
+	cfg.Subjects = subjects
+	if _, err := j.js.UpdateStream(ctx, cfg); err != nil {
+		return fmt.Errorf("failed to set the subjects of stream %s: %w", streamName, err)
+	}
+	return nil
+}
+
 // StreamMetadata returns the metadata of the named stream, or nil when the
 // stream does not exist yet. Like ConsumerNames, it is a concrete method used
 // by the lifecycle manager's legacy durable migration.

@@ -138,8 +138,13 @@ func (c *serviceContainer) routerLoop(ctx context.Context, entry *types.ServiceE
 func (c *serviceContainer) GetChannelService(serviceName string, consumerModule string) (in chan *types.Msg, out chan *types.Msg, err error) {
 	c.mu.RLock()
 	entry, exists := c.services[serviceName]
+	idle := c.idle
 	c.mu.RUnlock()
 
+	if exists && idle && entry.Type == types.ServiceTypeChannel {
+		return nil, nil, monoerrors.WrapServiceError(serviceName, entry.ModuleName, entry.Type,
+			fmt.Errorf("the module does not run in this process: %w", monoerrors.ErrChannelServiceSplit))
+	}
 	if !exists {
 		if c.boundModule != nil {
 			return nil, nil, monoerrors.WrapServiceNotFound(serviceName, c.boundModule.Name())

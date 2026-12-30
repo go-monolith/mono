@@ -20,6 +20,7 @@ type NATSConfig struct {
 	DontListen       bool
 	UseInProcessConn bool
 	JetStreamEnabled bool
+	Stateless        bool // no JetStream storage here; the cluster's other servers have it
 	JetStreamDomain  string
 	StorageDir       string
 	// SyncInterval and SyncAlways set when JetStream data is synced to disk;
@@ -210,6 +211,15 @@ func WithJetStreamSyncInterval(d time.Duration) NATSOption {
 func WithJetStreamSyncAlways() NATSOption {
 	return func(cfg *NATSConfig) error {
 		cfg.SyncInterval, cfg.SyncAlways = 0, true
+		return nil
+	}
+}
+
+// WithStateless runs the server without JetStream storage, whatever WithJetStream
+// or the config file says: requests go to the other servers of its cluster.
+func WithStateless() NATSOption {
+	return func(cfg *NATSConfig) error {
+		cfg.Stateless = true
 		return nil
 	}
 }

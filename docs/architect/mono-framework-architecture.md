@@ -4,7 +4,7 @@ An overview of how the framework is built: components, lifecycle, and how module
 
 ## Overview
 
-All modules run in one process and communicate through NATS, embedded by default. Module code does not change when the application connects to an external NATS instead (`WithNATSExternalServer`).
+All modules run in one process and communicate through NATS, embedded by default. A module selection can run some of them in further processes of the same binary (`WithModuleSelection`). Module code does not change when the application connects to an external NATS instead (`WithNATSExternalServer`).
 
 ```
 ┌──────────────────────────────────────────────────────────────┐

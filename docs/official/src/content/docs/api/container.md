@@ -181,7 +181,7 @@ func (container ServiceContainer) RegisterChannelService(name string, in chan *M
 ```
 
 :::caution
-**Single process only.** Channel services only work within the same process. For distributed communication, use Request-Reply or Queue Group services.
+**Single process only.** Channel services only work within the same process. For distributed communication, use Request-Reply or Queue Group services. With a [module selection](../guides/module-selection.md#channel-services-stay-together), `Start` fails with `ErrChannelServiceSplit` when it separates the modules a channel service connects.
 :::
 
 Registers a bidirectional Go channel service for in-process communication: the lowest-latency inter-module call (~microseconds).
@@ -774,7 +774,7 @@ func (container ServiceContainer) RegisterCronService(
 ) error
 ```
 
-Registers a cron-scheduled service backed by the embedded NATS JetStream message scheduler (nats-server v2.14+). Use it for periodic work such as nightly rollups, cache warmups, heartbeat emits or downsampling.
+Registers a cron-scheduled service backed by the NATS JetStream message scheduler (nats-server v2.14+, which the embedded server is; an [external server](framework.md#withnatsexternalserver) must be too). Use it for periodic work such as nightly rollups, cache warmups, heartbeat emits or downsampling.
 
 **How it behaves:**
 - The schedule is registered **server-side**, so in a multi-node cluster exactly one message fires per occurrence (no client-side ticker, no leader election).

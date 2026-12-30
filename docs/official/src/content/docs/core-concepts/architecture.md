@@ -475,6 +475,8 @@ The framework is designed for monolith deployment:
        One Process
 ```
 
+The same binary also runs as several instances that form a cluster (see the [Clustering guide](../guides/clustering.md)). When a few modules need machines or scaling of their own, a [module selection](../guides/module-selection.md) runs only them in a separate deployment, chosen at runtime by environment variables.
+
 ## Summary
 
 - **Layered**: Application, Framework, Infrastructure

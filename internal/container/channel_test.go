@@ -2,10 +2,12 @@ package container
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
 
+	monoerrors "github.com/go-monolith/mono/pkg/errors"
 	"github.com/go-monolith/mono/pkg/types"
 )
 
@@ -507,3 +509,34 @@ func TestChannelRouterRunning(t *testing.T) {
 // mockServiceContainerNoInspector is a ServiceContainer that does not
 // implement types.ChannelRouterInspector.
 type mockServiceContainerNoInspector struct{ types.ServiceContainer }
+
+// TestMarkIdle: a channel service of a module that does not run in this process
+// can't be looked up, since nobody reads its channel; the other services of the
+// module can.
+func TestMarkIdle(t *testing.T) {
+	c := NewServiceContainer(&mockLogger{}).(*serviceContainer)
+	if err := c.BindModule(&mockModule{name: "thumbs"}); err != nil {
+		t.Fatal(err)
+	}
+	c.SetEventBus(&mockEventBus{})
+	if err := c.RegisterChannelService("render", make(chan *types.Msg, 1), make(chan *types.Msg, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.RegisterRequestReplyService("size", func(context.Context, *types.Msg) ([]byte, error) { return nil, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c.GetChannelService("render", "image"); err != nil {
+		t.Fatalf("before MarkIdle: %v", err)
+	}
+
+	c.MarkIdle()
+	if _, _, err := c.GetChannelService("render", "image"); !errors.Is(err, monoerrors.ErrChannelServiceSplit) {
+		t.Errorf("channel service: err = %v, want ErrChannelServiceSplit", err)
+	}
+	if _, _, err := c.GetChannelService("missing", "image"); errors.Is(err, monoerrors.ErrChannelServiceSplit) || err == nil {
+		t.Errorf("unknown service: err = %v, want not found", err)
+	}
+	if !c.Has("size") {
+		t.Error("the request-reply service must stay known")
+	}
+}

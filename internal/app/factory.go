@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	internallogger "github.com/go-monolith/mono/internal/logger"
 	"github.com/go-monolith/mono/internal/nats"
@@ -30,6 +31,8 @@ func CreateFrameworkAppInstance(logger types.Logger, loggerOpts types.LoggerOpti
 		}
 	}
 
+	warnSelectionOnOwnServer(logger, natsOpts, settings.ModuleSelection)
+
 	// Convert public NATS options to internal NATS options
 	internalNatsOpts := buildNATSOptions(natsOpts)
 
@@ -40,6 +43,39 @@ func CreateFrameworkAppInstance(logger types.Logger, loggerOpts types.LoggerOpti
 	}
 
 	return fwApp, nil
+}
+
+// SelectionOnOwnServerWarning is logged when a process runs a list of modules
+// on an embedded server that is neither stateless nor replaced by a client
+// connection. It may be meant, so it is no error.
+const SelectionOnOwnServerWarning = "This process runs only the listed modules, and its NATS server is set up like a main application's"
+
+// warnSelectionOnOwnServer logs what a process with a list of modules to run
+// (ModuleSelection.Only, MONO_MODULES) does without the NATS setting of a
+// worker. Both cases start and look healthy: a server of its own gets no work,
+// and a voting member of the cluster is missed by the majority once it has
+// stopped. A list of modules to leave out is what the main application has.
+func warnSelectionOnOwnServer(logger types.Logger, o types.NATSOptions, sel types.ModuleSelection) {
+	if len(sel.Only) == 0 || o.Stateless || o.External != nil {
+		return
+	}
+	var effect, hint string
+	switch {
+	case o.ClusterName != "" && !o.JetStreamEnabled && o.ConfigFile == "":
+		effect = "it joins the cluster without storage, and takes JetStream for disabled when it starts before it has reached the cluster"
+		hint = "for a worker set MONO_NATS_STATELESS=true, which waits for the cluster"
+	case o.ClusterName != "":
+		effect = "it joins the cluster as a full member with a vote, and still counts for the majority after it has stopped"
+		hint = "fine for a fixed main application; for a worker that is scaled or replaced set MONO_NATS_STATELESS=true"
+	case o.ConfigFile != "":
+		effect = "it uses the server of its NATS config file, alone or as a full member of a cluster"
+		hint = "fine for a main application; for a worker set MONO_NATS_STATELESS=true (in a cluster) or MONO_NATS_URL"
+	default:
+		effect = "it runs on its own, and other processes reach it only by connecting to its server"
+		hint = "fine for the main application that the others connect to; for a worker set MONO_NATS_URL, " +
+			"or MONO_NATS_STATELESS=true with WithNATSClustering"
+	}
+	logger.Warn(SelectionOnOwnServerWarning, "modules", strings.Join(sel.Only, ","), "effect", effect, "hint", hint)
 }
 
 // createDefaultLogger creates a logger using the provided logger options.
@@ -147,6 +183,10 @@ func buildNATSOptions(cfg types.NATSOptions) []nats.NATSOption {
 	if cfg.JetStreamEnabled {
 		// Use configured directory or empty string for default
 		opts = append(opts, nats.WithJetStream(cfg.JetStreamDir))
+	}
+
+	if cfg.Stateless {
+		opts = append(opts, nats.WithStateless())
 	}
 
 	// Add JetStream domain if configured

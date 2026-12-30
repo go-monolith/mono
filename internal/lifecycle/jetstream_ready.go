@@ -87,17 +87,44 @@ func (lm *lifecycleManager) waitForJetStream(ctx context.Context) (bool, error) 
 	if !ok {
 		return true, nil
 	}
+	// A request sent while the routes are being set up can be lost, so a
+	// stateless server waits for them first.
+	stateless := lm.settleRoutes != nil
+	settled := stateless && lm.settleRoutes(ctx)
 	err := lm.retryJetStream(ctx, "wait for JetStream", func(ctx context.Context) error {
 		// One request, answered at once when a leader exists: probe often.
 		probeCtx, cancel := context.WithTimeout(ctx, jetStreamProbeTimeout)
 		defer cancel()
-		return ready.Ready(probeCtx)
+		err := ready.Ready(probeCtx)
+		// The server of a stateless application has no JetStream of its own.
+		// Until its first route is up nobody answers, which nats.go reports
+		// as "not enabled": wait for the cluster instead of going on without.
+		if stateless && isJetStreamNotEnabled(err) {
+			return nats.ErrNoResponders
+		}
+		return err
 	})
 	switch {
 	case err == nil:
+		if stateless && !settled {
+			// The cluster came up later, and its answer proves one route only.
+			lm.settleRoutes(ctx)
+		}
 		return true, nil
 	case isJetStreamNotEnabled(err):
 		return false, nil
+	case ctx.Err() != nil: // the caller gave up
+		return false, fmt.Errorf("stopped waiting for JetStream: %w (last answer: %w)", ctx.Err(), err)
+	case stateless && errors.Is(err, nats.ErrNoResponders):
+		return false, fmt.Errorf("JetStream is not available: no server of the cluster answers for it. This application is stateless "+
+			"(WithNATSStateless, MONO_NATS_STATELESS) and needs others that store the data: check the routes, and that not every application is stateless: %w", err)
+	case stateless && isTransientJetStreamError(err):
+		// Storing servers without a leader do not answer at first, and say
+		// "temporarily unavailable" (10008) some seconds later.
+		return false, fmt.Errorf("JetStream is not available: the servers of the cluster that store the data have no leader. "+
+			"Either there is only one of them, and a single main application cannot form a JetStream cluster: run it without WithNATSClustering, "+
+			"and connect this application to it as a client with MONO_NATS_URL instead of MONO_NATS_STATELESS (WithNATSStateless). "+
+			"Or most of them are down or unreachable: check them and the routes: %w", err)
 	default:
 		return false, fmt.Errorf("JetStream is not available: %w", err)
 	}

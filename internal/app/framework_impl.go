@@ -86,6 +86,12 @@ type Settings struct {
 	// StrictModuleBoundaries makes module boundary violations fail instead of
 	// being recorded (see types.ModuleBoundaryReport).
 	StrictModuleBoundaries bool
+	// ModuleSelection chooses the registered modules this process runs (zero:
+	// all of them).
+	ModuleSelection types.ModuleSelection
+	// Stateless says that the embedded server stores nothing and that the
+	// other servers of its cluster provide JetStream.
+	Stateless bool
 }
 
 // NewFrameworkAppInstance creates a new framework instance with the given logger.
@@ -158,6 +164,13 @@ func NewFrameworkAppInstance(logger types.Logger, settings Settings, natsOptions
 	fwApp.lifecycleManager.SetStatsLogInterval(fwApp.settings.StatsLogInterval)
 	fwApp.lifecycleManager.SetServiceDiscovery(fwApp.settings.ServiceDiscovery)
 	fwApp.lifecycleManager.SetStrictModuleBoundaries(fwApp.settings.StrictModuleBoundaries)
+	if fwApp.settings.Stateless {
+		fwApp.lifecycleManager.SetStateless(fwApp.natsManager.SettleRoutes)
+	}
+
+	if selector, ok := fwApp.lifecycleManager.(lifecycle.ModuleSelector); ok {
+		selector.SetModuleSelection(fwApp.settings.ModuleSelection)
+	}
 
 	// Step 6: Set runtime context on event bus for graceful shutdown
 	runtimeCtx := fwApp.lifecycleManager.GetRuntimeContext()
@@ -658,6 +671,13 @@ func (fw *frameworkApplication) Health(ctx context.Context) types.FrameworkHealt
 			Name:           name,
 			SupportsHealth: false,
 			Healthy:        true, // Default to true for non-health modules
+		}
+
+		// An idle module runs elsewhere: it was never started here.
+		if !fw.settings.ModuleSelection.IsActive(module) {
+			moduleHealth.Idle = true
+			health.Modules[name] = moduleHealth
+			continue
 		}
 
 		// Check if module implements HealthCheckableModule

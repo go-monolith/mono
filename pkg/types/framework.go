@@ -157,7 +157,9 @@ type FrameworkHealth struct {
 }
 
 // JetStreamHealth is the JetStream part of FrameworkHealth, read from the
-// embedded server without a network request.
+// embedded server without a network request. A stateless server
+// (WithNATSStateless) asks its cluster, and leaves MetaLeader and ClusterSize
+// empty.
 type JetStreamHealth struct {
 	// Available is true when JetStream can serve requests from this server:
 	// it is enabled and, in a cluster, the meta group has a leader.
@@ -192,4 +194,8 @@ type ModuleHealth struct {
 	// SupportsHealth indicates if the module implements HealthCheckableModule.
 	// If false, the Healthy field is meaningless (always true) and Details will be nil.
 	SupportsHealth bool `json:"supports_health"`
+
+	// Idle is true for a registered module that this process does not run
+	// (see ModuleSelection). It is not checked and does not count.
+	Idle bool `json:"idle,omitempty"`
 }

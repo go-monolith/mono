@@ -117,6 +117,10 @@ A service is a request to one known module ("charge this card"). An event is a s
 
 No. By default the application starts its own NATS server inside the process. Several instances can form a cluster (`WithNATSClustering`), and an application can instead connect to a NATS server you operate (`WithNATSExternalServer`). See the [Framework API](../api/framework.md#withnatsexternalserver) and the [Clustering Guide](../guides/clustering.md).
 
+**Can I scale only some modules?**
+
+Yes. Start the same binary again with `MONO_MODULES=image,pdf` and `MONO_NATS_STATELESS=true`. It then runs only these modules, joins the cluster of the main applications, and shares the work with them. See the [Module Selection guide](../guides/module-selection.md).
+
 **Do I need JetStream?**
 
 Only for what stores messages: stream consumer services, cron services and event stream consumers. Enable it with `WithJetStreamStorageDir`.

@@ -190,11 +190,11 @@ Returns the aggregated health status of the framework and all modules. `Framewor
 | `State` | Current framework state |
 | `NATSHealthy` | NATS server health |
 | `JetStream` | JetStream state of this server (`*types.JetStreamHealth`, see below); nil when JetStream is not enabled or the framework is not running |
-| `Modules` | Map of individual module health statuses |
+| `Modules` | Map of individual module health statuses. `Idle` is true for a module this process does not run ([`WithModuleSelection`](#withmoduleselection)); it does not count for `Healthy` |
 | `Timestamp` | When the check was performed |
 | `Message` | Error message if unhealthy |
 
-`types.JetStreamHealth` (package `github.com/go-monolith/mono/pkg/types`) is read locally from the embedded server, without a network request:
+`types.JetStreamHealth` (package `github.com/go-monolith/mono/pkg/types`) is read locally from the embedded server, without a network request (a [stateless](#withnatsstateless) server asks its cluster):
 
 | Field | Description |
 |-------|-------------|
@@ -305,6 +305,7 @@ All framework configuration is done through functional options passed to `NewMon
 | [`WithNATSMaxPayload`](#withnatsmaxpayload) | Maximum message payload | nats-server default (1 MB) |
 | [`WithStartupReadyTimeout`](#withstartupreadytimeout) | Wait for the embedded server to accept connections | `10s` |
 | [`WithNATSClustering`](#withnatsclustering) | Join a NATS cluster | off |
+| [`WithNATSStateless`](#withnatsstateless) | Join the cluster without storage and without a vote | off |
 | [`WithNATSServerName`](#withnatsservername) | Server name (required for clustered JetStream) | config file or nats-server default |
 | [`WithNATSClusterAuth`](#withnatsclusterauth) | Route credentials | routes not authenticated |
 | [`WithNATSClusterTLS`](#withnatsclustertls) | Mutual TLS on the routes | routes without TLS |
@@ -333,6 +334,8 @@ All framework configuration is done through functional options passed to `NewMon
 | [`WithQueueGroupOptimisticWindow`](#withqueuegroupoptimisticwindow) | Fire-and-forget queue group sends after a first ACK | `0` (disabled) |
 | [`WithServiceDiscovery`](#withservicediscovery) | NATS services protocol (`nats micro`) | disabled |
 | [`WithStrictModuleBoundaries`](#withstrictmoduleboundaries) | Boundary violations fail instead of being recorded | off |
+| [`WithModuleSelection`](#withmoduleselection) | Which registered modules this process runs | all of them |
+| [`WithDeploymentFromEnv`](#withdeploymentfromenv) | Read the module selection and the NATS setting from environment variables | not read |
 | [`WithSubscriptionStatsLogInterval`](#withsubscriptionstatsloginterval) | Periodic Debug log of `SubscriptionStats` | `0` (disabled) |
 | [`WithDeadlineSkewAllowance`](#withdeadlineskewallowance) | Clock skew tolerated for caller deadlines | `250ms` |
 | [`WithDefaultServiceConcurrency`](#withdefaultserviceconcurrency) | Handlers running at once per request-reply service | `runtime.GOMAXPROCS(0) * 4` |
@@ -524,6 +527,35 @@ mono.NewMonoApplication(
 **With a config file** ([`WithNATSConfigFile`](#withnatsconfigfile)), the values are merged into the file's `cluster{}` block: name, host and port come from this option, its routes are added to the file's `cluster.routes` (the server uses both lists), and the file's other cluster settings (authorization, TLS, permissions, pool size, compression) apply. Before v0.2.0 the option replaced the whole block and those settings were silently dropped.
 
 In Kubernetes, use the fully qualified names of a StatefulSet's pods behind a headless Service (`<pod>.<service>.<namespace>.svc.cluster.local`). See the [Clustering and Kubernetes guide](../guides/clustering.md).
+
+#### WithNATSStateless
+
+```go
+func WithNATSStateless() MonoFrameworkOption
+```
+
+Makes the embedded server join the cluster of [`WithNATSClustering`](#withnatsclustering) without JetStream storage and without a vote. Streams, consumers and schedules work as usual, on the servers that store the data. It is an alternative for the workers of a [module selection](../guides/module-selection.md#stateless-workers-alternative), which are started and stopped by an autoscaler: they do not change how many servers JetStream needs for a majority. We recommend workers that connect as clients, with `MONO_NATS_URL`.
+
+| Property | Value |
+|----------|-------|
+| Type | none (flag) |
+| Default | off |
+| Constraints | Needs `WithNATSClustering` with routes, or a `cluster{}` block in a NATS config file; not combined with [`WithNATSExternalServer`](#withnatsexternalserver) or [`WithNATSDontListen`](#withnatsdontlisten) |
+
+**Example:**
+```go
+mono.NewMonoApplication(
+    mono.WithNATSServerName(os.Getenv("POD_NAME")),
+    mono.WithNATSClustering("shop", "0.0.0.0", 6222, routes),
+    mono.WithNATSStateless(),
+)
+```
+
+- **Storage options are ignored:** `WithJetStreamStorageDir`, `WithJetStreamSyncInterval`, `WithJetStreamSyncAlways` and a `jetstream{}` block of the config file. The options can stay those of the storing applications.
+- **`Start` waits** until a server of the cluster answers for JetStream, at most [`WithJetStreamReadyTimeout`](#withjetstreamreadytimeout), and fails when none stores data. It first gives the routes up to two seconds to come up, because a request sent before that can get lost. Do not use it in a cluster without JetStream.
+- **Not for a single storing application:** it cannot form a JetStream cluster, so `Start` fails after the ready timeout. Use `MONO_NATS_URL` instead: see [One main application](../guides/module-selection.md#one-main-application).
+- **`Health().JetStream`** asks the cluster, with a request bounded by the context of `Health`. It leaves `MetaLeader` and `ClusterSize` empty.
+- **From the environment:** `MONO_NATS_STATELESS=true` with [`WithDeploymentFromEnv`](#withdeploymentfromenv).
 
 #### WithNATSServerName
 
@@ -892,10 +924,12 @@ mono.NewMonoApplication(
 - **JetStream** is the external server's (and the account's) decision. `Start` waits for it ([`WithJetStreamReadyTimeout`](#withjetstreamreadytimeout)) and fails a module or plugin that requires it when the account has none. `Health().JetStream` asks the account (a request bounded by the context of `Health`). [`WithJetStreamDefaultReplicas`](#withjetstreamdefaultreplicas) above 1 is allowed: the server checks it against its cluster.
 - **Connecting.** The initial connection is retried while no server is reachable, for at most [`WithStartupReadyTimeout`](#withstartupreadytimeout) (default 10s), so the application can start next to a server that is still starting. An authentication or TLS failure, or a missing file, fails at once. Once connected the client reconnects without limit; override with `nats.MaxReconnects` in [`WithNATSClientOptions`](#withnatsclientoptions).
 - **TLS** is used with `RequireTLS`, a `tls://` URL, `CAFile` or `CertFile`. The framework does not require TLS by itself: set `RequireTLS` in production. The startup log line `NATS client connected to external server` reports the server, its cluster and `tls`.
-- **Not combined with** the options of the embedded server: `WithNATSHost`, `WithNATSPort`, `WithNATSDontListen`, `WithNATSInProcessConn`, `WithNATSConfigFile`, `WithNATSLogging`, `WithNATSMaxPayload`, `WithNATSClustering`, `WithNATSServerName`, `WithNATSClusterAuth`, `WithNATSClusterTLS`, `WithNATSSystemAccount`, `WithNATSClientTLS`, `WithNATSAutoTLS`, `WithJetStreamStorageDir`, `WithJetStreamDomain`, `WithJetStreamSyncInterval` and `WithJetStreamSyncAlways` make `NewMonoApplication` fail. `WithNATSClientName`, `WithNATSClientOptions` and `WithStartupReadyTimeout` apply.
+- **Not combined with** the options of the embedded server: `WithNATSHost`, `WithNATSPort`, `WithNATSDontListen`, `WithNATSInProcessConn`, `WithNATSConfigFile`, `WithNATSLogging`, `WithNATSMaxPayload`, `WithNATSClustering`, `WithNATSStateless`, `WithNATSServerName`, `WithNATSClusterAuth`, `WithNATSClusterTLS`, `WithNATSSystemAccount`, `WithNATSClientTLS`, `WithNATSAutoTLS`, `WithJetStreamStorageDir`, `WithJetStreamDomain`, `WithJetStreamSyncInterval` and `WithJetStreamSyncAlways` make `NewMonoApplication` fail. `WithNATSClientName`, `WithNATSClientOptions` and `WithStartupReadyTimeout` apply.
 - **Subject permissions before nats-server 2.16.** That release changes the default format of acknowledgement subjects from `$JS.ACK.<stream>.<consumer>...` to `$JS.ACK.<domain>.<account hash>.<stream>.<consumer>...` (feature flag `js_ack_fc_v2`). If the application's user has permissions, or its account has imports or exports, on `$JS.ACK.<stream>.>` or `$JS.FC.<stream>.>`, update them before the server is upgraded to 2.16. `$JS.ACK.>` and `$JS.FC.>` need no change.
+- **Server version.** Cron services need nats-server 2.14 or later, delayed messages 2.12 or later. With 2.12 a cron service fails the start. A server before 2.12 accepts both, but never runs the job or delivers the message, without an error.
 - **Advisories.** The framework subscribes to `$JS.EVENT.ADVISORY.CONSUMER.MAX_DELIVERIES.<stream>.<consumer>` and `...MSG_TERMINATED.<stream>.<consumer>` of its own consumers. A user that may not gets a `NATS client error` line per subscription at start, and messages that are given up on are not logged; everything else works.
 - `Stop` drains and closes the connection; the external server keeps running.
+- **From the environment.** `MONO_NATS_URL` with [`WithDeploymentFromEnv`](#withdeploymentfromenv) does the same without a change in `main.go`, and ignores the options of the embedded server instead of rejecting them.
 
 ### JetStream Configuration
 
@@ -1249,6 +1283,70 @@ A violation is:
 - for a module implementing `ServiceConsumerModule`, looking up or sending to a dependency service missing from `ConsumeServices()`. Such a use fails when the call is made (a lookup in `SetDependencyServiceContainer` fails the module start), so complete every `ConsumeServices()` list before turning strict mode on.
 
 Without the option the call goes through, is warned once, and appears in [`ModuleBoundaries()`](#moduleboundaries). Turn it on once the report is clean, and in tests.
+
+#### WithModuleSelection
+
+```go
+func WithModuleSelection(sel types.ModuleSelection) MonoFrameworkOption
+```
+
+Chooses, at runtime, which of the registered modules this process runs. The others stay registered and are idle: their services can be called over NATS, but they are not started and handle no message. The [Module Selection guide](../guides/module-selection.md) explains when and how to use it.
+
+| Property | Value |
+|----------|-------|
+| Type | `types.ModuleSelection` |
+| Default | all modules |
+| Constraints | `Only` or `Except`, not both; not with [`WithNATSDontListen`](#withnatsdontlisten) |
+
+**Example:**
+```go
+mono.WithModuleSelection(types.ModuleSelection{Only: []string{"image", "pdf"}})
+```
+
+| Field | Meaning |
+|-------|---------|
+| `Only` | The modules to run; all others are idle |
+| `Except` | The modules not to run; all others are active |
+
+`ModuleSelection` has no alias in the root package: import `github.com/go-monolith/mono/pkg/types`.
+
+- **`Start` fails** with `ErrInvalidConfiguration` when a name is not registered, no module is left to run, or `Except` names a middleware module, and with `ErrChannelServiceSplit` when the selection separates modules connected by a [channel service](../guides/module-selection.md#channel-services-stay-together). No module's `Start` has run by then.
+- **Middleware modules and plugins** always run.
+- **Reports** of modules, such as [`ModuleBoundaries`](#moduleboundaries), cover the active modules.
+
+#### WithDeploymentFromEnv
+
+```go
+func WithDeploymentFromEnv() MonoFrameworkOption
+```
+
+Reads the [module selection](#withmoduleselection) of this process, and how it reaches NATS, from environment variables when the application is created.
+
+| Property | Value |
+|----------|-------|
+| Type | none (flag) |
+| Default | the variables are not read |
+| Constraints | those of `WithModuleSelection` and [`WithNATSExternalServer`](#withnatsexternalserver) |
+
+**Example:**
+```go
+mono.WithDeploymentFromEnv()
+```
+
+| Variable | Meaning |
+|----------|---------|
+| `MONO_MODULES` | `Only`, separated by commas |
+| `MONO_MODULES_EXCEPT` | `Except`, separated by commas |
+| `MONO_NATS_STATELESS` | `true`: [`WithNATSStateless`](#withnatsstateless). `false` turns the option off |
+| `MONO_NATS_URL` | `ExternalNATSConfig.URLs`, separated by commas: connect to this server and start no embedded one |
+| `MONO_NATS_CREDS` | `CredsFile` |
+| `MONO_NATS_USER`, `MONO_NATS_PASSWORD` | `Username`, `Password` |
+| `MONO_NATS_CA`, `MONO_NATS_CERT`, `MONO_NATS_KEY` | `CAFile`, `CertFile`, `KeyFile` |
+
+- An unset or empty variable changes nothing. A list with separators only, such as `,`, is an error.
+- A selection in the environment replaces one that an earlier `WithModuleSelection` set. Between the two options, the later one wins.
+- With `MONO_NATS_URL` the options of the embedded server are ignored, so one `main.go` serves the main application and its workers. The credential and TLS variables without it are an error, and so is `MONO_NATS_STATELESS=true` with it.
+- A process with `MONO_MODULES` and neither `MONO_NATS_STATELESS` nor `MONO_NATS_URL` logs a warning with what it does instead. A main application may ignore it.
 
 #### WithSubscriptionStatsLogInterval
 

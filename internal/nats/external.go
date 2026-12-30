@@ -51,6 +51,7 @@ func validateExternalConfig(cfg *NATSConfig) error {
 		{cfg.JetStreamDomain != "", "JetStream domain"},
 		{cfg.SyncInterval != 0 || cfg.SyncAlways, "JetStream sync"},
 		{cfg.ClusterEnabled, "clustering"},
+		{cfg.Stateless, "stateless mode"},
 		{cfg.ServerName != "", "server name"},
 		{cfg.ClusterUsername != "" || cfg.ClusterPassword != "", "cluster auth"},
 		{cfg.ClusterTLSCertFile != "" || cfg.ClusterTLSKeyFile != "" || cfg.ClusterTLSCAFile != "", "cluster TLS"},

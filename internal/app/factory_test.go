@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -740,5 +741,56 @@ func TestBuildNATSOptions_External(t *testing.T) {
 	}
 	if _, err := nats.NewNATSManager(internallogger.NewDefaultLogger(), opts...); err != nil {
 		t.Fatalf("manager refused the external options: %v", err)
+	}
+}
+
+// warnRecorder keeps the arguments of every warning.
+type warnRecorder struct {
+	mockLogger
+	warnings []string
+}
+
+func (r *warnRecorder) Warn(msg string, args ...any) {
+	r.warnings = append(r.warnings, msg+" "+fmt.Sprint(args...))
+}
+
+// TestWarnSelectionOnOwnServer: a process with a list of modules and without a
+// worker's NATS setting is told what it does and which setting a worker needs.
+func TestWarnSelectionOnOwnServer(t *testing.T) {
+	only := types.ModuleSelection{Only: []string{"image"}}
+	tests := []struct {
+		name string
+		sel  types.ModuleSelection
+		nats types.NATSOptions
+		want []string // parts of the warning, nil for none
+	}{
+		{"no selection", types.ModuleSelection{}, types.NATSOptions{}, nil},
+		{"modules left out", types.ModuleSelection{Except: []string{"image"}}, types.NATSOptions{}, nil},
+		{"stateless", only, types.NATSOptions{ClusterName: "c", Stateless: true}, nil},
+		{"client", only, types.NATSOptions{External: &types.ExternalNATSConfig{}}, nil},
+		{"cluster without storage", only, types.NATSOptions{ClusterName: "c"}, []string{"without storage", "MONO_NATS_STATELESS=true"}},
+		{"on its own", only, types.NATSOptions{}, []string{"image", "on its own", "MONO_NATS_URL"}},
+		{"full member", only, types.NATSOptions{ClusterName: "c", JetStreamEnabled: true}, []string{"with a vote", "MONO_NATS_STATELESS=true"}},
+		{"config file", only, types.NATSOptions{ConfigFile: "nats.conf"}, []string{"config file", "MONO_NATS_STATELESS=true"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			log := &warnRecorder{}
+			warnSelectionOnOwnServer(log, tt.nats, tt.sel)
+			if tt.want == nil {
+				if len(log.warnings) != 0 {
+					t.Errorf("warnings = %q, want none", log.warnings)
+				}
+				return
+			}
+			if len(log.warnings) != 1 {
+				t.Fatalf("warnings = %q, want one", log.warnings)
+			}
+			for _, part := range append(tt.want, SelectionOnOwnServerWarning) {
+				if !strings.Contains(log.warnings[0], part) {
+					t.Errorf("warning %q does not contain %q", log.warnings[0], part)
+				}
+			}
+		})
 	}
 }

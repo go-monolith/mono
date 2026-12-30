@@ -4,7 +4,11 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"os"
 	"regexp"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	natsmgr "github.com/go-monolith/mono/internal/nats"
@@ -1211,4 +1215,147 @@ func WithStrictModuleBoundaries() MonoFrameworkOption {
 		cfg.StrictModuleBoundaries = true
 		return nil
 	}
+}
+
+// WithModuleSelection sets the module selection of this process: which of the
+// registered modules it runs (see types.ModuleSelection). The choice is made at
+// runtime, when the application starts, not when it is built, so one binary
+// serves every selection. Register every module as usual; the ones left out are
+// run by another process of the same application on the same NATS.
+func WithModuleSelection(sel types.ModuleSelection) MonoFrameworkOption {
+	return func(cfg *types.MonoFrameworkConfig) error {
+		if len(sel.Only) > 0 && len(sel.Except) > 0 {
+			return errors.WrapInvalidConfiguration(0, "WithModuleSelection", sel, "Only and Except cannot be combined")
+		}
+		cfg.ModuleSelection = types.ModuleSelection{Only: slices.Clone(sel.Only), Except: slices.Clone(sel.Except)}
+		return nil
+	}
+}
+
+// WithNATSStateless makes the embedded NATS server join the cluster of
+// WithNATSClustering without JetStream storage and without a vote. Streams,
+// consumers and schedules work as usual, on the servers of the cluster that
+// store the data. The process can therefore be started and stopped freely, for
+// example by an autoscaler: the number of servers that JetStream needs for a
+// majority does not change. Without the option a server that joins becomes a
+// voting member, and stays one after it has stopped.
+//
+// The other options may stay those of the storing applications.
+// WithJetStreamStorageDir and the JetStream sync options are ignored, and
+// nothing is written to disk. Start waits up to WithJetStreamReadyTimeout until
+// the cluster answers, and fails when no server of it stores data. It cannot be
+// combined with WithNATSDontListen.
+//
+// Every server of a cluster connects to every other one, so the number of
+// connections grows with the square of the number of servers, and a stateless
+// server needs the cluster port and the cluster's credentials. For the workers
+// of a module selection a client is recommended instead (MONO_NATS_URL,
+// WithNATSExternalServer). A single storing application needs it, since it
+// cannot form a cluster.
+//
+// Example:
+//
+//	mono.NewMonoApplication(
+//	    mono.WithNATSServerName(os.Getenv("POD_NAME")),
+//	    mono.WithNATSClustering("shop", "0.0.0.0", 6222, routes),
+//	    mono.WithNATSStateless(),
+//	)
+func WithNATSStateless() MonoFrameworkOption {
+	return func(cfg *types.MonoFrameworkConfig) error {
+		cfg.NATSOptions.Stateless = true
+		return nil
+	}
+}
+
+// WithDeploymentFromEnv reads the module selection of this process, and the NATS
+// it connects to, from environment variables when the application is created.
+// One binary with one main.go can so be deployed whole or as separately scaled
+// groups of modules:
+//
+//	MONO_MODULES         modules to run, comma separated (all others idle)
+//	MONO_MODULES_EXCEPT  modules not to run (all others active)
+//	MONO_NATS_STATELESS  true: join the cluster of WithNATSClustering without
+//	                     storage and without a vote (see WithNATSStateless)
+//	MONO_NATS_URL        connect to this NATS instead of embedding a server;
+//	                     the options of the embedded server are then ignored
+//	MONO_NATS_CREDS, MONO_NATS_USER, MONO_NATS_PASSWORD, MONO_NATS_CA,
+//	MONO_NATS_CERT, MONO_NATS_KEY   credentials and TLS files for it
+//
+// Credentials or TLS files without MONO_NATS_URL are an error. An unset or empty
+// variable changes nothing, so with none of them set the application runs every
+// module, as without this option.
+func WithDeploymentFromEnv() MonoFrameworkOption {
+	return func(cfg *types.MonoFrameworkConfig) error {
+		only, err := envList("MONO_MODULES")
+		if err != nil {
+			return err
+		}
+		except, err := envList("MONO_MODULES_EXCEPT")
+		if err != nil {
+			return err
+		}
+		urls, err := envList("MONO_NATS_URL")
+		if err != nil {
+			return err
+		}
+		if v := strings.TrimSpace(os.Getenv("MONO_NATS_STATELESS")); v != "" {
+			stateless, err := strconv.ParseBool(v)
+			switch {
+			case err != nil:
+				return errors.WrapInvalidConfiguration(0, "MONO_NATS_STATELESS", v, "it must be true or false")
+			case stateless && len(urls) > 0:
+				return errors.WrapInvalidConfiguration(0, "MONO_NATS_STATELESS", v,
+					"it cannot be combined with MONO_NATS_URL: with a URL the process is a client and has no server")
+			}
+			cfg.NATSOptions.Stateless = stateless
+		}
+		if sel := (types.ModuleSelection{Only: only, Except: except}); sel.Enabled() {
+			if err := WithModuleSelection(sel)(cfg); err != nil {
+				return err
+			}
+		}
+		if len(urls) == 0 {
+			// The URL was forgotten: the process would embed a server of its
+			// own, which nothing else connects to, and look healthy.
+			for _, name := range []string{
+				"MONO_NATS_CREDS", "MONO_NATS_USER", "MONO_NATS_PASSWORD", "MONO_NATS_CA", "MONO_NATS_CERT", "MONO_NATS_KEY",
+			} {
+				if os.Getenv(name) != "" {
+					return errors.WrapInvalidConfiguration(0, name, "<redacted>", "it needs MONO_NATS_URL, which is not set")
+				}
+			}
+			return nil
+		}
+		ext := types.ExternalNATSConfig{
+			URLs:      urls,
+			CredsFile: os.Getenv("MONO_NATS_CREDS"),
+			Username:  os.Getenv("MONO_NATS_USER"),
+			Password:  os.Getenv("MONO_NATS_PASSWORD"),
+			CAFile:    os.Getenv("MONO_NATS_CA"),
+			CertFile:  os.Getenv("MONO_NATS_CERT"),
+			KeyFile:   os.Getenv("MONO_NATS_KEY"),
+		}
+		if err := ext.Validate(); err != nil {
+			return errors.WrapInvalidConfiguration(0, "MONO_NATS_URL", "<redacted>", err.Error())
+		}
+		cfg.DeploymentNATS = ext.Clone()
+		return nil
+	}
+}
+
+// envList returns the comma-separated items of an environment variable, without
+// surrounding spaces and empty items. A value with separators only is an error,
+// since taking it for an unset one would run every module.
+func envList(name string) ([]string, error) {
+	value := os.Getenv(name)
+	var items []string
+	for _, item := range strings.Split(value, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			items = append(items, item)
+		}
+	}
+	if len(items) == 0 && strings.TrimSpace(value) != "" {
+		return nil, errors.WrapInvalidConfiguration(0, name, value, "the list is empty")
+	}
+	return items, nil
 }

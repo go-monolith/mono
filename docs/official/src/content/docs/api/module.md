@@ -519,6 +519,8 @@ Before any regular module starts, the framework collects `EmitEvents()` from eve
 
 After all modules have started, channel service routers are started and the NATS subscriptions are created. `SetContainer()` is called on plugin modules when the plugins start. Middleware modules only get `Start()`.
 
+With a [module selection](../guides/module-selection.md), steps 1 to 7 run for every module first, then `Start()` for the active ones only. An idle module therefore never gets `Start()` or `Stop()`: open connections and start goroutines in `Start()`, not in `RegisterServices()`.
+
 ### Shutdown Order
 
 1. Regular modules (in reverse dependency order; for each module, `ModuleStoppingEvent` is emitted before `Stop()`, followed by `ModuleStoppedEvent`)

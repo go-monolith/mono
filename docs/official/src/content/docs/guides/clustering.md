@@ -24,7 +24,7 @@ Read it before you run more than one instance of an application that uses JetStr
 
 ## What a Cluster Changes
 
-Every instance runs the same modules, and its embedded NATS server connects to the other instances' servers through **routes**. Messages then flow across the whole cluster:
+Every instance runs the same modules (or a part of them, with a [module selection](module-selection.md)), and its embedded NATS server connects to the other instances' servers through **routes**. Messages then flow across the whole cluster:
 
 - Request-reply and queue group services subscribe in queue groups, so each request is handled by one instance, local or remote.
 - A stream consumer service's durable consumer (`<module>-<service>`) is shared by all instances, so each message is handled by one of them.
@@ -44,7 +44,7 @@ Each server needs:
 
 **Server names.** JetStream identifies every RAFT peer by its server name, and a server's stored state belongs to that name. Two servers with the same name break placement and leader election; nats-server closes a route from a server that reports its own name ("Remote server has a duplicate name"). A restarted server must come back under the same name. The framework checks only that a name is set and has no whitespace. Uniqueness and stability come from the deployment: a Kubernetes StatefulSet pod name is both, a Deployment's pod name is unique but changes on every restart, and a random value is neither.
 
-**Routes.** Give every server the same list: all servers of the cluster, its own included. A server ignores the route to itself, so one list fits every instance. A route has the form `nats://[user:password@]host:port`; percent-encode special characters in credentials.
+**Routes.** Give every server the same list: all servers of the cluster, its own included. A server ignores the route to itself, so one list fits every instance. [Stateless servers](../api/framework.md#withnatsstateless) use the list too, but are not on it. A route has the form `nats://[user:password@]host:port`; percent-encode special characters in credentials.
 
 Without a config file, `NewMonoApplication` returns an error when clustering and JetStream are configured without a server name or without a route. With a config file ([`WithNATSConfigFile`](../api/framework.md#withnatsconfigfile)), the checks run when the embedded server starts, still inside `NewMonoApplication`, on the merged configuration.
 
@@ -125,7 +125,7 @@ mono.WithNATSClusterTLS("/etc/nats-route-tls/tls.crt", "/etc/nats-route-tls/tls.
 
 ## Client TLS
 
-Clients outside the application, such as other services in the same Kubernetes cluster, connect to the client listener (port 4222). By default the listener is plaintext and is reachable only where `WithNATSHost` binds it. `WithNATSClientTLS` makes it require TLS with a certificate from files, and, with a client CA, a certificate from every client:
+Clients outside the process, such as other services in the same Kubernetes cluster or the [client workers](module-selection.md#client-workers) of a module selection, connect to the client listener (port 4222). By default the listener is plaintext and is reachable only where `WithNATSHost` binds it. `WithNATSClientTLS` makes it require TLS with a certificate from files, and, with a client CA, a certificate from every client:
 
 ```go
 mono.WithNATSHost("0.0.0.0"),
@@ -257,7 +257,7 @@ The [Kubernetes cluster example](../../../../../../examples/k8s-cluster/README.m
 Use a StatefulSet, not a Deployment: its pod names (`mono-cluster-0`, `mono-cluster-1`, ...) are unique and stable, so they serve as server names, and each pod keeps its own volume for the JetStream store.
 
 - **`podManagementPolicy: Parallel`.** With the default ordered start, `mono-cluster-1` is created only after `mono-cluster-0` is Ready. `mono-cluster-0` alone has no JetStream quorum, so its `Start` waits for JetStream and fails after the ready timeout whatever its probes check, and the cluster never forms. Parallel creates all pods at once, so their servers route to each other and elect leaders while every `Start` waits.
-- **An odd number of replicas**, 3 or more for JetStream that survives the loss of a server.
+- **An odd number of replicas**, 3 or more for JetStream that survives the loss of a server. Do not autoscale it: a server that joined still counts for the majority after it stopped. Scale modules with [workers](module-selection.md) instead, which connect to the cluster as clients.
 - **Required `podAntiAffinity` on `kubernetes.io/hostname`**, so that one node failure takes down only one server.
 - **A PodDisruptionBudget** with `minAvailable: 2` (for 3 servers; `maxUnavailable: 1` is equivalent), so that a node drain never takes down a quorum.
 - **A volumeClaimTemplate** mounted at the JetStream storage directory.
@@ -320,7 +320,7 @@ The sleep counts toward `terminationGracePeriodSeconds`, so the grace period mus
 - [ ] Route TLS (`WithNATSClusterTLS`) unless the network between the servers is trusted
 - [ ] Client TLS (`WithNATSClientTLS`, with a client CA separate from the route CA) if clients outside the application connect, and a NetworkPolicy limiting who reaches port 4222
 - [ ] `WithJetStreamDefaultReplicas(3)` (and `Replicas` on streams and cron services that set their own)
-- [ ] An odd number of servers, one per node, with a PodDisruptionBudget
+- [ ] An odd number of servers that store data, one per node, with a PodDisruptionBudget; more processes connect as [client workers](module-selection.md#client-workers)
 - [ ] A liveness probe that never depends on JetStream; readiness may include `JetStream.Available`
 - [ ] A system account user (`WithNATSSystemAccount`) if operators need `nats server report` or to remove servers for good
 - [ ] A `preStop` sleep, so a terminating pod keeps serving until it has left the Service endpoints
@@ -330,6 +330,7 @@ The sleep counts toward `terminationGracePeriodSeconds`, so the grace period mus
 
 - [Framework API](../api/framework.md) - `WithNATSClustering`, `WithNATSServerName`, `WithNATSClusterAuth`, `WithJetStreamReadyTimeout`, `WithJetStreamDefaultReplicas`, health
 - [Service Container API](../api/container.md) - stream consumer and cron services
+- [Module Selection](module-selection.md) - run some modules in a separately scaled deployment that uses this cluster
 - [Upgrading from v0.1.x to v0.2.x](upgrading.md)
 - [Kubernetes cluster example](../../../../../../examples/k8s-cluster/README.md)
 - [Kubernetes Deployment Strategies](../extra/kubernetes-deployment.md) - rolling, canary and blue-green deployments, measured

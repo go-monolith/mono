@@ -30,7 +30,7 @@ order module                                  analytics module
 **Choose another kind when** the modules may ever run in different instances, or you want the framework's worker pools, deadlines and error replies: use [Request-Reply](request-reply.md).
 
 :::caution
-**Single process only.** A channel service cannot be reached from another instance of the application.
+**Single process only.** A channel service cannot be reached from another instance of the application. With a [module selection](../../guides/module-selection.md#channel-services-stay-together), the modules it connects must run in the same process, or `Start` fails with `ErrChannelServiceSplit`.
 :::
 
 ## Provide the Service

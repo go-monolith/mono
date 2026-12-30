@@ -231,6 +231,77 @@ func TestWaitForJetStream(t *testing.T) {
 			t.Fatalf("enabled=%v err=%v", enabled, err)
 		}
 	})
+	t.Run("stateless waits for its first route", func(t *testing.T) {
+		es := &readyEventStream{mockEventStream: &mockEventStream{}, errs: []error{jetstream.ErrJetStreamNotEnabled, jetstream.ErrJetStreamNotEnabled}}
+		lm, _ := newReadyTestManager(es)
+		settled := 0 // not before the cluster is there, so once more after it
+		lm.SetStateless(func(context.Context) bool { settled++; return settled > 1 })
+		if enabled, err := lm.waitForJetStream(context.Background()); !enabled || err != nil || es.calls != 3 || settled != 2 {
+			t.Fatalf("enabled=%v err=%v calls=%d settled=%d", enabled, err, es.calls, settled)
+		}
+	})
+	t.Run("stateless without a server that stores data", func(t *testing.T) {
+		es := &readyEventStream{mockEventStream: &mockEventStream{}, errs: slices.Repeat([]error{jetstream.ErrJetStreamNotEnabled}, 1000)}
+		lm, _ := newReadyTestManager(es)
+		lm.SetStateless(func(context.Context) bool { return false })
+		lm.SetJetStreamReadyTimeout(300 * time.Millisecond)
+		_, err := lm.waitForJetStream(context.Background())
+		if err == nil || !strings.Contains(err.Error(), "not every application is stateless") {
+			t.Fatalf("err = %v, want one that explains the missing storage", err)
+		}
+	})
+	t.Run("stateless with a single storing server", func(t *testing.T) {
+		tests := []struct {
+			name      string
+			stateless bool
+			errs      []error
+			want      bool
+		}{
+			{"no leader", true, slices.Repeat([]error{apiErr(10008)}, 1000), true},
+			{"no leader, no answer yet", true, slices.Repeat([]error{context.DeadlineExceeded}, 1000), true},
+			{"other error", true, []error{errors.New("boom")}, false},
+			{"the servers are gone again", true, append([]error{apiErr(10008)}, slices.Repeat([]error{jetstream.ErrJetStreamNotEnabled}, 1000)...), false},
+			{"not stateless", false, slices.Repeat([]error{apiErr(10008)}, 1000), false},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				lm, _ := newReadyTestManager(&readyEventStream{mockEventStream: &mockEventStream{}, errs: tt.errs})
+				if tt.stateless {
+					lm.SetStateless(func(context.Context) bool { return true })
+				}
+				lm.SetJetStreamReadyTimeout(300 * time.Millisecond)
+				_, err := lm.waitForJetStream(context.Background())
+				if err == nil {
+					t.Fatal("no error")
+				}
+				for _, text := range []string{"a single main application cannot form a JetStream cluster", "MONO_NATS_URL"} {
+					if got := strings.Contains(err.Error(), text); got != tt.want {
+						t.Errorf("err = %v; contains %q = %v, want %v", err, text, got, tt.want)
+					}
+				}
+			})
+		}
+	})
+	t.Run("stateless with settled routes waits once", func(t *testing.T) {
+		es := &readyEventStream{mockEventStream: &mockEventStream{}}
+		lm, _ := newReadyTestManager(es)
+		settled := 0
+		lm.SetStateless(func(context.Context) bool { settled++; return true })
+		if enabled, err := lm.waitForJetStream(context.Background()); !enabled || err != nil || settled != 1 {
+			t.Fatalf("enabled=%v err=%v settled=%d", enabled, err, settled)
+		}
+	})
+	t.Run("the caller gives up", func(t *testing.T) {
+		es := &readyEventStream{mockEventStream: &mockEventStream{}, errs: slices.Repeat([]error{jetstream.ErrJetStreamNotEnabled}, 1000)}
+		lm, _ := newReadyTestManager(es)
+		lm.SetStateless(func(context.Context) bool { return false })
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		defer cancel()
+		_, err := lm.waitForJetStream(ctx)
+		if !errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "check the routes") {
+			t.Fatalf("err = %v, want the caller's deadline and no advice on routes", err)
+		}
+	})
 	t.Run("other error fails", func(t *testing.T) {
 		es := &readyEventStream{mockEventStream: &mockEventStream{}, errs: []error{errors.New("boom")}}
 		lm, _ := newReadyTestManager(es)
